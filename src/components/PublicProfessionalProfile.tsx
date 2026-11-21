@@ -58,6 +58,7 @@ import {
   ExternalLink,
   AlertCircle,
   CheckCircle2,
+  Maximize2,
 } from 'lucide-react';
 
 interface PublicProfessionalProfileProps {
@@ -124,6 +125,7 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
   const [copiedLink, setCopiedLink] = useState(false);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [portraitLightboxOpen, setPortraitLightboxOpen] = useState(false);
 
   // Schedule & Booking states
   const upcomingDays = useMemo(() => {
@@ -276,6 +278,15 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
     () => buildNinePhotoGallery(professional?.galleryPhotos, linkedUnit?.photos),
     [professional?.galleryPhotos, linkedUnit?.photos]
   );
+
+  useEffect(() => {
+    if (!portraitLightboxOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPortraitLightboxOpen(false);
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [portraitLightboxOpen]);
 
   useEffect(() => {
     if (lightboxIndex === null) return;
@@ -596,86 +607,137 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
         <div className="lg:col-span-8 space-y-8">
           {/* Editorial Hero Card */}
           <section className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-xs space-y-6">
-            <div className="flex flex-col sm:flex-row items-start gap-5">
-              {professional.avatar && !failedImages['avatar'] ? (
-                <img
-                  src={professional.avatar}
-                  alt={professional.name}
-                  referrerPolicy="no-referrer"
-                  onError={() => setFailedImages(prev => ({ ...prev, avatar: true }))}
-                  className="w-24 h-24 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0 shadow-xs"
-                />
-              ) : (
-                <div className="w-24 h-24 rounded-2xl bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 font-bold flex items-center justify-center text-3xl shrink-0">
-                  {professional.name.charAt(0)}
-                </div>
-              )}
-
-              <div className="flex-1 min-w-0 space-y-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-800 dark:text-sky-300">
-                    {getTypeIcon()}
-                    <span>{profConfig.label}</span>
-                  </div>
-                  <span
-                    className={`text-xs font-semibold ${
-                      isAccepting
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : 'text-amber-700 dark:text-amber-400'
-                    }`}
+            <div className="flex flex-col sm:flex-row items-center sm:items-stretch gap-6 sm:gap-8">
+              {/* Elevated 4:5 Editorial Portrait Frame */}
+              <div className="w-full max-w-[260px] sm:w-56 md:w-64 shrink-0">
+                {professional.avatar && !failedImages['avatar'] ? (
+                  <button
+                    type="button"
+                    onClick={() => setPortraitLightboxOpen(true)}
+                    aria-label={`Ampliar retrato de ${professional.name}`}
+                    className="group relative block w-full aspect-[4/5] rounded-[1.35rem] p-1.5 bg-gradient-to-b from-slate-100 to-slate-50 dark:from-slate-800/90 dark:to-slate-900 border border-slate-200/90 dark:border-slate-700/80 shadow-md overflow-hidden cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-sky-600"
                   >
-                    {isAccepting ? 'Aceitando novos pacientes' : 'Agenda temporariamente fechada'}
-                  </span>
-                </div>
-
-                <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight leading-tight">
-                  {professional.name}
-                </h1>
-
-                {/* Unboxed inline metadata separated by · */}
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-600 dark:text-slate-300 font-medium">
-                  {(professional.crp || professional.registrationNumber) && (
-                    <>
-                      <span className="font-semibold text-sky-800 dark:text-sky-300">
-                        {professional.crp || professional.registrationNumber}
+                    <div className="relative w-full h-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800">
+                      <img
+                        src={professional.avatar}
+                        alt={professional.name}
+                        referrerPolicy="no-referrer"
+                        onError={() => setFailedImages(prev => ({ ...prev, avatar: true }))}
+                        className="w-full h-full object-cover object-top transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]"
+                      />
+                      <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-slate-950/65 via-slate-950/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex items-end justify-end p-3">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-950/75 backdrop-blur-xs text-[11px] font-semibold text-white border border-white/15">
+                          <Maximize2 className="w-3 h-3" />
+                          <span>Ampliar retrato</span>
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                ) : (
+                  <div className="w-full aspect-[4/5] rounded-[1.35rem] p-1.5 bg-gradient-to-b from-slate-100 to-slate-50 dark:from-slate-800/90 dark:to-slate-900 border border-slate-200/90 dark:border-slate-700/80 shadow-md">
+                    <div className="w-full h-full rounded-2xl bg-gradient-to-br from-sky-50 via-slate-50 to-indigo-50 dark:from-sky-950/70 dark:via-slate-900 dark:to-slate-800 text-sky-800 dark:text-sky-200 font-['Lora',Georgia,serif] font-semibold flex flex-col items-center justify-center gap-2 text-5xl">
+                      <span>{professional.name.charAt(0)}</span>
+                      <span className="font-sans text-[11px] font-semibold uppercase tracking-widest text-slate-400 dark:text-slate-500">
+                        Especialista
                       </span>
-                      <span className="text-slate-300 dark:text-slate-700">·</span>
-                    </>
-                  )}
-                  {professional.ministryOrChurch && (
-                    <>
-                      <span>{professional.ministryOrChurch}</span>
-                      <span className="text-slate-300 dark:text-slate-700">·</span>
-                    </>
-                  )}
-                  <span className="inline-flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                    {professional.city && professional.state
-                      ? `${professional.city}, ${professional.state}`
-                      : 'Atendimento Online no Brasil'}
-                  </span>
-                  <span className="text-slate-300 dark:text-slate-700">·</span>
-                  <span className="inline-flex items-center gap-1 tabular-nums">
-                    <Clock className="w-3.5 h-3.5 text-slate-400" />
-                    Sessão de {professional.sessionDuration || 50} min
-                  </span>
-                  {avgRating && (
-                    <>
-                      <span className="text-slate-300 dark:text-slate-700">·</span>
-                      <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
-                        <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
-                        {avgRating} ({testimonials.length}{' '}
-                        {testimonials.length === 1 ? 'avaliação' : 'avaliações'})
-                      </span>
-                    </>
-                  )}
-                </div>
-
-                {professional.professionalProfile?.welcomeIntro && (
-                  <p className="font-['Lora',Georgia,serif] italic text-sm text-slate-600 dark:text-slate-300 pt-1 leading-relaxed">
-                    "{professional.professionalProfile.welcomeIntro}"
-                  </p>
+                    </div>
+                  </div>
                 )}
+              </div>
+
+              <div className="flex-1 min-w-0 flex flex-col justify-between gap-4 text-center sm:text-left">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-center sm:justify-between gap-2">
+                    <div className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-800 dark:text-sky-300">
+                      {getTypeIcon()}
+                      <span>{profConfig.label}</span>
+                    </div>
+                    <span
+                      className={`text-xs font-semibold ${
+                        isAccepting
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {isAccepting ? 'Aceitando novos pacientes' : 'Agenda temporariamente fechada'}
+                    </span>
+                  </div>
+
+                  <h1 className="text-2xl sm:text-3xl lg:text-[2.15rem] font-bold text-slate-900 dark:text-white tracking-tight leading-[1.15] text-balance">
+                    {professional.name}
+                  </h1>
+
+                  {/* Unboxed inline metadata separated by · */}
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-2.5 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300 font-medium">
+                    {(professional.crp || professional.registrationNumber) && (
+                      <>
+                        <span className="font-semibold text-sky-800 dark:text-sky-300">
+                          {professional.crp || professional.registrationNumber}
+                        </span>
+                        <span className="text-slate-300 dark:text-slate-700">·</span>
+                      </>
+                    )}
+                    {professional.ministryOrChurch && (
+                      <>
+                        <span>{professional.ministryOrChurch}</span>
+                        <span className="text-slate-300 dark:text-slate-700">·</span>
+                      </>
+                    )}
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                      {professional.city && professional.state
+                        ? `${professional.city}, ${professional.state}`
+                        : 'Atendimento Online no Brasil'}
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-700">·</span>
+                    <span className="inline-flex items-center gap-1 tabular-nums">
+                      <Clock className="w-3.5 h-3.5 text-slate-400" />
+                      Sessão de {professional.sessionDuration || 50} min
+                    </span>
+                    {avgRating && (
+                      <>
+                        <span className="text-slate-300 dark:text-slate-700">·</span>
+                        <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                          <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-500" />
+                          {avgRating} ({testimonials.length}{' '}
+                          {testimonials.length === 1 ? 'avaliação' : 'avaliações'})
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {professional.professionalProfile?.welcomeIntro ? (
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <p className="font-['Lora',Georgia,serif] italic text-sm sm:text-[15px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                      "{professional.professionalProfile.welcomeIntro}"
+                    </p>
+                  </div>
+                ) : (
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed line-clamp-3">
+                      {professional.bio ||
+                        'Atendimento clínico humanizado, sigiloso e estruturado para acolher suas demandas com ética e clareza.'}
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-4 gap-y-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400 pt-1">
+                  <span className="inline-flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    Sigilo LGPD & CFP
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Video className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400" />
+                    Teleconsulta Criptografada
+                  </span>
+                  {(linkedUnit || hasCustomInPerson) && (
+                    <span className="inline-flex items-center gap-1">
+                      <Building2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                      Atendimento Presencial
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -1416,6 +1478,35 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
         {/* RIGHT COLUMN (4 Cols): Sticky Booking & Availability Card (Desktop) */}
         <aside className="hidden lg:block lg:col-span-4 lg:sticky lg:top-24 space-y-4">
           <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm space-y-5">
+            {/* Compact Specialist Identity Anchor */}
+            <div className="flex items-center gap-3.5 pb-4 border-b border-slate-100 dark:border-slate-800">
+              {professional.avatar && !failedImages['avatar'] ? (
+                <img
+                  src={professional.avatar}
+                  alt={professional.name}
+                  referrerPolicy="no-referrer"
+                  className="w-14 h-16 rounded-xl object-cover object-top border border-slate-200 dark:border-slate-700 shrink-0 shadow-2xs"
+                />
+              ) : (
+                <div className="w-14 h-16 rounded-xl bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 font-['Lora',Georgia,serif] font-bold flex items-center justify-center text-xl shrink-0">
+                  {professional.name.charAt(0)}
+                </div>
+              )}
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                  {professional.name}
+                </p>
+                <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  {profConfig.label}
+                </p>
+                {(professional.crp || professional.registrationNumber) && (
+                  <p className="text-[11px] font-semibold text-sky-800 dark:text-sky-300 truncate">
+                    {professional.crp || professional.registrationNumber}
+                  </p>
+                )}
+              </div>
+            </div>
+
             {/* Fee & Session Summary */}
             <div className="pb-4 border-b border-slate-100 dark:border-slate-800 space-y-2">
               <div className="flex items-baseline justify-between gap-2">
@@ -1656,6 +1747,52 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
             <p className="text-sm font-semibold">
               {galleryPhotos[lightboxIndex].caption || `Registro ${lightboxIndex + 1}`}
             </p>
+          </div>
+        </div>
+      )}
+
+      {/* Portrait Lightbox Modal */}
+      {portraitLightboxOpen && professional.avatar && !failedImages['avatar'] && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/92 backdrop-blur-sm flex flex-col justify-between p-4 sm:p-6"
+          onClick={e => {
+            if (e.target === e.currentTarget) setPortraitLightboxOpen(false);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Retrato de ${professional.name}`}
+        >
+          <div className="flex items-center justify-between text-white">
+            <div className="space-y-0.5">
+              <span className="text-sm font-bold block">{professional.name}</span>
+              <span className="text-xs text-slate-300 block">{profConfig.label}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPortraitLightboxOpen(false)}
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+              aria-label="Fechar retrato"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div
+            className="flex-1 flex items-center justify-center my-4 min-h-0"
+            onClick={e => {
+              if (e.target === e.currentTarget) setPortraitLightboxOpen(false);
+            }}
+          >
+            <img
+              src={professional.avatar}
+              alt={professional.name}
+              referrerPolicy="no-referrer"
+              className="max-h-[78vh] max-w-full rounded-2xl object-contain shadow-2xl border border-white/10"
+            />
+          </div>
+
+          <div className="text-center text-xs text-slate-400">
+            {professional.crp || professional.registrationNumber || 'Especialista Verificado'}
           </div>
         </div>
       )}

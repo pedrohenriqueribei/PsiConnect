@@ -189,10 +189,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({
                 src={psychologist.avatar}
                 alt={psychologist.name}
                 referrerPolicy="no-referrer"
-                className="w-12 h-12 rounded-2xl object-cover border border-slate-200 dark:border-slate-700"
+                className="w-14 h-16 rounded-xl object-cover object-top border border-slate-200 dark:border-slate-700 shadow-2xs shrink-0"
               />
             ) : (
-              <div className="w-12 h-12 rounded-2xl bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 font-bold flex items-center justify-center text-sm">
+              <div className="w-14 h-16 rounded-xl bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 font-['Lora',Georgia,serif] font-bold flex items-center justify-center text-lg shrink-0">
                 {psychologist.name.charAt(0)}
               </div>
             )}

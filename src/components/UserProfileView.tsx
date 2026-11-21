@@ -177,7 +177,9 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     setAvatarFeedbackMsg(null);
     setAvatarErrorMsg(null);
     try {
-      const dataUrl = await processImageFile(file, 400, 0.88);
+      const dataUrl = isProf
+        ? await processClinicPhotoFile(file, 900, 0.86)
+        : await processImageFile(file, 480, 0.88);
       setAvatar(dataUrl);
       setAvatarFeedbackMsg('Foto da galeria carregada com sucesso!');
       setTimeout(() => setAvatarFeedbackMsg(null), 4000);
@@ -860,25 +862,33 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
         {/* Avatar with quick change overlay & action buttons */}
         <div className="flex flex-col items-center sm:items-start gap-3 shrink-0">
           <div className="relative group">
-            <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl overflow-hidden border-2 border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shadow-md">
-              {avatar ? (
-                <img
-                  src={avatar}
-                  alt={user.name}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                <div className="w-full h-full bg-gradient-to-tr from-sky-600 to-indigo-700 text-white flex items-center justify-center text-3xl font-black">
-                  {user.name.charAt(0)}
-                </div>
-              )}
-              {isProcessingImage && (
-                <div className="absolute inset-0 bg-slate-900/70 flex items-center justify-center text-white text-[11px] font-semibold gap-1.5">
-                  <span className="animate-spin text-sm">⏳</span>
-                  <span>Processando...</span>
-                </div>
-              )}
+            <div
+              className={`${
+                isProf
+                  ? 'w-32 h-40 sm:w-40 sm:h-48 rounded-[1.35rem] p-1 bg-gradient-to-b from-slate-100 to-slate-50 dark:from-slate-800/90 dark:to-slate-900 border border-slate-200 dark:border-slate-700 shadow-md'
+                  : 'w-28 h-28 sm:w-32 sm:h-32 rounded-2xl border-2 border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 shadow-md overflow-hidden'
+              }`}
+            >
+              <div className="w-full h-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 relative">
+                {avatar ? (
+                  <img
+                    src={avatar}
+                    alt={user.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover object-top"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-tr from-sky-600 to-indigo-700 text-white flex items-center justify-center text-4xl font-['Lora',Georgia,serif] font-bold">
+                    {user.name.charAt(0)}
+                  </div>
+                )}
+                {isProcessingImage && (
+                  <div className="absolute inset-0 bg-slate-900/70 flex items-center justify-center text-white text-[11px] font-semibold gap-1.5">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Processando...</span>
+                  </div>
+                )}
+              </div>
             </div>
             <button
               type="button"
@@ -1270,12 +1280,17 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
               </div>
 
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                <div className="flex items-center gap-3">
-                  <div className="w-12 h-12 rounded-xl overflow-hidden border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 shrink-0">
+                <div className="flex items-center gap-3.5">
+                  <div className="w-16 h-20 rounded-xl overflow-hidden border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 shrink-0 shadow-2xs">
                     {avatar ? (
-                      <img src={avatar} alt="Preview" className="w-full h-full object-cover" />
+                      <img
+                        src={avatar}
+                        alt="Preview"
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover object-top"
+                      />
                     ) : (
-                      <div className="w-full h-full bg-sky-700 text-white flex items-center justify-center font-bold text-base">
+                      <div className="w-full h-full bg-sky-700 text-white flex items-center justify-center font-['Lora',Georgia,serif] font-bold text-xl">
                         {name ? name.charAt(0) : 'U'}
                       </div>
                     )}
@@ -1285,7 +1300,9 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                       {avatar ? 'Foto personalizada ativa' : 'Nenhuma foto definida (usando inicial)'}
                     </span>
                     <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Formatos aceitos: JPG, PNG, WEBP (ajustado automaticamente para 400x400)
+                      {isProf
+                        ? 'Formatos aceitos: JPG, PNG, WEBP (otimizado em alta definição para retrato 4:5)'
+                        : 'Formatos aceitos: JPG, PNG, WEBP (ajustado automaticamente em alta nitidez)'}
                     </span>
                   </div>
                 </div>

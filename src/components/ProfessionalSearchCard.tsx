@@ -77,6 +77,7 @@ export const ProfessionalSearchCard: React.FC<ProfessionalSearchCardProps> = ({
   isPreview = false,
   onPreviewBookingClick,
 }) => {
+  const [avatarFailed, setAvatarFailed] = React.useState(false);
   const badge = getProfessionalBadgeInfo(professional);
   const isAccepting = isProfessionalAcceptingPatients(professional);
   const pType: ProfessionalType = (professional.professionalType ||
@@ -92,134 +93,147 @@ export const ProfessionalSearchCard: React.FC<ProfessionalSearchCardProps> = ({
     .getAvailabilitySlots(professional.id)
     .some(s => s.isSocial && s.isActive);
 
+  const handleOpenProfile = () => {
+    if (!isPreview && onViewProfile) {
+      onViewProfile(professional);
+    }
+  };
+
   return (
     <div
       data-testid={isPreview ? 'preview-profile-card' : `professional-card-${professional.id}`}
-      className={`rounded-2xl border overflow-hidden shadow-xs transition-all flex flex-col justify-between ${
+      className={`group rounded-2xl border overflow-hidden shadow-xs transition-all flex flex-col justify-between ${
         isAccepting
           ? 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:shadow-md'
           : 'bg-slate-50/60 dark:bg-slate-900/70 border-slate-200/80 dark:border-slate-800/80 opacity-90'
       }`}
     >
-      <div className="p-6 space-y-4">
-        {/* Header with avatar & name */}
-        <div className="flex items-start gap-4">
-          {professional.avatar ? (
+      <div>
+        {/* Editorial Top Portrait Stage */}
+        <div
+          onClick={handleOpenProfile}
+          className={`relative h-64 w-full overflow-hidden bg-slate-100 dark:bg-slate-800 border-b border-slate-200/80 dark:border-slate-800 ${
+            !isPreview && onViewProfile ? 'cursor-pointer' : ''
+          }`}
+        >
+          {professional.avatar && !avatarFailed ? (
             <img
               src={professional.avatar}
               alt={professional.name}
               referrerPolicy="no-referrer"
-              onClick={() => !isPreview && onViewProfile?.(professional)}
-              className={`w-16 h-16 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0 ${
-                !isPreview && onViewProfile ? 'cursor-pointer hover:opacity-90 transition-opacity' : ''
-              }`}
+              onError={() => setAvatarFailed(true)}
+              className="w-full h-full object-cover object-top transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-[1.03]"
             />
           ) : (
-            <div
-              onClick={() => !isPreview && onViewProfile?.(professional)}
-              className={`w-16 h-16 rounded-2xl bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 font-bold flex items-center justify-center text-xl shrink-0 ${
-                !isPreview && onViewProfile ? 'cursor-pointer hover:opacity-90 transition-opacity' : ''
-              }`}
-            >
+            <div className="w-full h-full bg-gradient-to-br from-sky-100 via-slate-100 to-indigo-100 dark:from-sky-950/80 dark:via-slate-900 dark:to-slate-800 text-sky-800 dark:text-sky-200 font-['Lora',Georgia,serif] font-semibold flex items-center justify-center text-6xl">
               {professional.name.charAt(0)}
             </div>
           )}
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              {!isPreview && onViewProfile ? (
-                <button
-                  type="button"
-                  onClick={() => onViewProfile(professional)}
-                  className="text-left text-base font-bold text-slate-900 dark:text-white hover:text-sky-700 dark:hover:text-sky-400 leading-tight transition-colors cursor-pointer"
-                >
-                  {professional.name}
-                </button>
-              ) : (
-                <h3 className="text-base font-bold text-slate-900 dark:text-white leading-tight">
-                  {professional.name}
-                </h3>
-              )}
-            </div>
 
-            {/* Professional Type Badge, Availability Status & Matching Score */}
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <div
-                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold border ${badge.bg} ${badge.text} ${badge.border}`}
+          {/* Measured Contrast Scrim */}
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/30 to-transparent" />
+
+          {/* Top-right Availability Status */}
+          <div
+            data-testid={
+              isPreview
+                ? 'preview-availability-badge'
+                : `availability-badge-${professional.id}`
+            }
+            className={`absolute top-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold backdrop-blur-md border transition-colors duration-300 ${
+              isAccepting
+                ? 'bg-slate-950/65 text-emerald-300 border-white/15'
+                : 'bg-slate-950/75 text-amber-300 border-white/15'
+            }`}
+          >
+            {isAccepting ? (
+              <span>Aceitando novos pacientes</span>
+            ) : (
+              <>
+                <PauseCircle className="w-3 h-3 text-amber-300 shrink-0" />
+                <span>Indisponível no momento</span>
+              </>
+            )}
+          </div>
+
+          {/* Identity Overlay on Lower Scrim */}
+          <div className="absolute inset-x-0 bottom-0 p-5 text-white space-y-1">
+            {!isPreview && onViewProfile ? (
+              <button
+                type="button"
+                onClick={e => {
+                  e.stopPropagation();
+                  onViewProfile(professional);
+                }}
+                className="text-left text-lg font-bold text-white hover:text-sky-200 leading-tight transition-colors cursor-pointer block"
               >
-                {badge.icon}
-                <span>{badge.label}</span>
-              </div>
+                {professional.name}
+              </button>
+            ) : (
+              <h3 className="text-lg font-bold text-white leading-tight">
+                {professional.name}
+              </h3>
+            )}
 
-              <div
-                data-testid={
-                  isPreview
-                    ? 'preview-availability-badge'
-                    : `availability-badge-${professional.id}`
-                }
-                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold border transition-colors duration-300 ${
-                  isAccepting
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
-                    : 'bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800'
-                }`}
-              >
-                {isAccepting ? (
-                  <>
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-                    <span>Aceitando novos pacientes</span>
-                  </>
-                ) : (
-                  <>
-                    <PauseCircle className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
-                    <span>Indisponível no momento</span>
-                  </>
-                )}
-              </div>
-
-              {!isPreview && patientUser && patientUser.patientProfile && (() => {
-                const match = calculateMatchScore(professional, patientUser);
-                return (
-                  <div
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${
-                      match.score >= 85
-                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
-                        : 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800'
-                    }`}
-                    title={match.highlights.join(' · ')}
-                  >
-                    <Sparkles className="w-3 h-3 text-sky-600 dark:text-sky-400" />
-                    <span>{match.score}% Compatível</span>
-                  </div>
-                );
-              })()}
-
-              {hasSocialSlots && (
-                <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 shadow-2xs">
-                  <HeartHandshake className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                  <span>Atendimento Social</span>
-                </div>
-              )}
-            </div>
-
-            {/* Credential or Church: CRP only for psychologists */}
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-200 font-medium">
               {pType === 'psychologist' && (professional.crp || professional.registrationNumber) && (
-                <span className="text-sky-900 dark:text-sky-300 font-semibold">
-                  {professional.crp || professional.registrationNumber}
-                </span>
+                <>
+                  <span className="font-semibold text-sky-200">
+                    {professional.crp || professional.registrationNumber}
+                  </span>
+                  <span className="text-white/40">·</span>
+                </>
               )}
               {pType === 'pastor' && professional.ministryOrChurch && (
-                <span className="flex items-center gap-1 text-amber-900 dark:text-amber-300">
-                  <Building2 className="w-3 h-3 text-amber-700 dark:text-amber-400" />
-                  {professional.ministryOrChurch}
-                </span>
+                <>
+                  <span className="inline-flex items-center gap-1 text-amber-200">
+                    <Building2 className="w-3 h-3" />
+                    {professional.ministryOrChurch}
+                  </span>
+                  <span className="text-white/40">·</span>
+                </>
               )}
+              <span>
+                {professional.city ? `${professional.city}, ${professional.state}` : 'Atendimento Online no Brasil'}
+              </span>
             </div>
-
-            <span className="text-[10px] text-slate-400 dark:text-slate-500 block">
-              {professional.city ? `${professional.city}, ${professional.state}` : 'Atendimento Online no Brasil'}
-            </span>
           </div>
         </div>
+
+        <div className="p-5 sm:p-6 space-y-3.5">
+          {/* Professional Type, Matching Score & Social Care */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <div
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-bold border ${badge.bg} ${badge.text} ${badge.border}`}
+            >
+              {badge.icon}
+              <span>{badge.label}</span>
+            </div>
+
+            {!isPreview && patientUser && patientUser.patientProfile && (() => {
+              const match = calculateMatchScore(professional, patientUser);
+              return (
+                <div
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                    match.score >= 85
+                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
+                      : 'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800'
+                  }`}
+                  title={match.highlights.join(' · ')}
+                >
+                  <Sparkles className="w-3 h-3 text-sky-600 dark:text-sky-400" />
+                  <span>{match.score}% Compatível</span>
+                </div>
+              );
+            })()}
+
+            {hasSocialSlots && (
+              <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800 shadow-2xs">
+                <HeartHandshake className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                <span>Atendimento Social</span>
+              </div>
+            )}
+          </div>
 
         {/* Bio */}
         <p className="text-xs text-slate-600 dark:text-slate-300 line-clamp-3 leading-relaxed">
@@ -264,6 +278,7 @@ export const ProfessionalSearchCard: React.FC<ProfessionalSearchCardProps> = ({
               ))}
           </div>
         )}
+        </div>
       </div>
 
       {/* Card Footer: Price, Public Profile Link & Booking Action */}

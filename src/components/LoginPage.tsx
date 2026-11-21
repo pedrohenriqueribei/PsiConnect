@@ -232,10 +232,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               src={redirectContext.professionalAvatar}
               alt={redirectContext.professionalName || 'Profissional'}
               referrerPolicy="no-referrer"
-              className="w-11 h-11 rounded-xl object-cover border border-sky-200 dark:border-sky-800 shrink-0"
+              className="w-14 h-16 rounded-xl object-cover object-top border border-sky-200 dark:border-sky-800 shrink-0 shadow-2xs"
             />
           ) : (
-            <div className="w-11 h-11 rounded-xl bg-sky-700 text-white font-bold flex items-center justify-center shrink-0">
+            <div className="w-14 h-16 rounded-xl bg-sky-700 text-white font-['Lora',Georgia,serif] font-bold text-lg flex items-center justify-center shrink-0">
               {redirectContext.professionalName?.charAt(0) || 'P'}
             </div>
           )}
