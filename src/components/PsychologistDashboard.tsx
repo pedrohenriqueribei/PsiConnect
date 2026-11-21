@@ -73,12 +73,14 @@ import {
 
 interface PsychologistDashboardProps {
   onJoinRoom: (appointment: Appointment) => void;
+  onViewPublicProfile?: () => void;
   activeSubTab?: string;
   navNonce?: number;
 }
 
 export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
   onJoinRoom,
+  onViewPublicProfile,
   activeSubTab = 'agenda',
   navNonce = 0,
 }) => {
@@ -692,8 +694,20 @@ export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 hover:bg-sky-50 dark:bg-slate-800/90 dark:hover:bg-sky-950/60 text-slate-700 hover:text-sky-900 dark:text-slate-200 dark:hover:text-sky-200 hover:border-sky-200 dark:hover:border-sky-800 text-xs font-bold shadow-2xs transition-all cursor-pointer"
               >
                 <Eye className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400 shrink-0" />
-                <span>Visualizar Perfil</span>
+                <span>Visualizar Card</span>
               </button>
+
+              {onViewPublicProfile && (
+                <button
+                  type="button"
+                  onClick={onViewPublicProfile}
+                  title="Abrir sua página pública compartilhável (/profissional/:id)"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/60 dark:hover:bg-sky-900/60 text-sky-900 dark:text-sky-200 text-xs font-bold shadow-2xs transition-all cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-sky-700 dark:text-sky-400 shrink-0" />
+                  <span>Página Pública</span>
+                </button>
+              )}
 
               {availabilityFeedback && (
                 <span

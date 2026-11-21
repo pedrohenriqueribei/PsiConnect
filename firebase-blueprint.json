@@ -25,6 +25,11 @@
         "externalMeetingUrl": { "type": "string", "maxLength": 500 },
         "clinicalTags": { "type": "array", "description": "Clinical experience tags selected by the professional for matching" },
         "isAcceptingNewPatients": { "type": "boolean", "description": "Whether the professional is currently accepting new patients in matching and search results" },
+        "galleryPhotos": { "type": "array", "description": "Up to 9 public profile gallery photos configured by the professional" },
+        "professionalReferences": { "type": "array", "description": "Peer, supervisor, and institutional references for the public profile" },
+        "onlineTools": { "type": "array", "description": "Online care tools enabled by the professional" },
+        "customOnlineTools": { "type": "array", "description": "Custom online care tools added by the professional" },
+        "inPersonLocation": { "type": "object", "description": "Optional custom in-person consultation location details" },
         "joinedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "email", "role", "joinedAt"]
@@ -214,6 +219,23 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["id", "cnpj", "tradeName", "legalName", "technicalLeadName", "technicalLeadCrp", "zipCode", "street", "number", "city", "state", "createdAt"]
+    },
+    "PatientTestimonial": {
+      "title": "PatientTestimonial",
+      "description": "Patient testimonial and rating submitted on a professional's public profile",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "professionalId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "patientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "isAnonymousInitials": { "type": "boolean" },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "careType": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "professionalId", "patientId", "patientName", "rating", "comment", "createdAt"]
     }
   },
   "firestore": {
@@ -256,6 +278,10 @@
     "/clinicUnits/{unitId}": {
       "schema": "ClinicUnit",
       "description": "Registered clinic units and physical consultation facilities"
+    },
+    "/testimonials/{testimonialId}": {
+      "schema": "PatientTestimonial",
+      "description": "Patient testimonials published for professionals"
     }
   }
 }

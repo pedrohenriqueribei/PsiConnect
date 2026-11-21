@@ -278,6 +278,106 @@ export interface PatientMatchResult {
   matchedFormations?: string[]; // Formações que validam qualificação na queixa
 }
 
+export interface ProfileGalleryPhoto {
+  id: string;
+  url: string;
+  caption?: string;
+  category?: 'consultorio' | 'teleconsulta' | 'recepcao' | 'certificacao' | 'ambiente' | 'outro';
+  order: number;
+}
+
+export interface ProfessionalReference {
+  id: string;
+  name: string;
+  roleOrTitle: string;
+  institutionOrCrp?: string;
+  relationship?: string;
+  quote?: string;
+  verifiedYear?: string;
+}
+
+export interface OnlineCareToolOption {
+  id: string;
+  label: string;
+  description: string;
+  category: 'video' | 'clinical' | 'security';
+}
+
+export const ONLINE_CARE_TOOL_OPTIONS: OnlineCareToolOption[] = [
+  {
+    id: 'native_webrtc',
+    label: 'Sala Virtual Criptografada PsiConnect',
+    description: 'Videochamada WebRTC ponta a ponta direto no navegador, sem instalar aplicativos.',
+    category: 'video',
+  },
+  {
+    id: 'external_video',
+    label: 'Google Meet / Zoom Dedicado',
+    description: 'Sala de videoconferência externa configurada com link exclusivo de acesso.',
+    category: 'video',
+  },
+  {
+    id: 'clinical_forms',
+    label: 'Formulários Clínicos & Escalas Digitais',
+    description: 'Envio seguro de escalas de acompanhamento (ansiedade, humor e anamnese) com resposta criptografada.',
+    category: 'clinical',
+  },
+  {
+    id: 'mood_tracker',
+    label: 'Diário de Humor & Registro Emocional',
+    description: 'Acompanhamento contínuo de humor, energia e gatilhos entre sessões.',
+    category: 'clinical',
+  },
+  {
+    id: 'encrypted_pep',
+    label: 'Prontuário Eletrônico Criptografado (CFP)',
+    description: 'Registros sigilosos protegidos com criptografia em conformidade com a LGPD e Resolução CFP nº 011/2018.',
+    category: 'security',
+  },
+  {
+    id: 'session_chat',
+    label: 'Chat Privado Durante a Sessão',
+    description: 'Troca de mensagens e links em tempo real dentro da sala protegida.',
+    category: 'video',
+  },
+  {
+    id: 'therapeutic_exercises',
+    label: 'Orientações & Tarefas Intersessão',
+    description: 'Plano de atividades práticas, leituras e reflexões compartilhadas após o atendimento.',
+    category: 'clinical',
+  },
+];
+
+export interface InPersonLocation {
+  enabled: boolean;
+  placeName?: string;
+  zipCode?: string;
+  street?: string;
+  number?: string;
+  complement?: string;
+  neighborhood?: string;
+  city?: string;
+  state?: string;
+  accessibilityNotes?: string;
+  arrivalInstructions?: string;
+  coordinates?: {
+    lat: number;
+    lng: number;
+  };
+}
+
+export interface PatientTestimonial {
+  id: string;
+  professionalId: string;
+  patientId: string;
+  patientName: string;
+  isAnonymousInitials?: boolean;
+  rating: number;
+  comment: string;
+  careType?: string;
+  createdAt: string;
+}
+
 export interface User {
   id: string;
   name: string;
@@ -307,6 +407,11 @@ export interface User {
   isAcceptingNewPatients?: boolean;
   clinicUnitId?: string;
   clinicUnit?: import('./clinicUnit').ClinicUnit;
+  galleryPhotos?: ProfileGalleryPhoto[];
+  professionalReferences?: ProfessionalReference[];
+  onlineTools?: string[];
+  customOnlineTools?: string[];
+  inPersonLocation?: InPersonLocation;
   joinedAt: string;
 }
 

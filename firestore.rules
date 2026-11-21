@@ -49,6 +49,10 @@ service cloud.firestore {
     match /clinicUnits/{unitId} {
       allow read, write: if true;
     }
+
+    match /testimonials/{testimonialId} {
+      allow read, write: if true;
+    }
   }
 }
 

@@ -35,6 +35,8 @@ import {
 interface PatientDashboardProps {
   onJoinRoom: (appointment: Appointment) => void;
   onOpenAuth: () => void;
+  onViewProfessionalProfile?: (professional: User) => void;
+  onRequireAuthForBooking?: (professional: User) => void;
   activeSubTab?: string;
   navNonce?: number;
   externalSearch?: { query: string; nonce: number } | null;
@@ -43,6 +45,8 @@ interface PatientDashboardProps {
 export const PatientDashboard: React.FC<PatientDashboardProps> = ({
   onJoinRoom,
   onOpenAuth,
+  onViewProfessionalProfile,
+  onRequireAuthForBooking,
   activeSubTab = 'catalog',
   navNonce = 0,
   externalSearch = null,
@@ -543,9 +547,14 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
                 key={prof.id}
                 professional={prof}
                 patientUser={user}
+                onViewProfile={onViewProfessionalProfile}
                 onBook={selectedProf => {
                   if (!user) {
-                    onOpenAuth();
+                    if (onRequireAuthForBooking) {
+                      onRequireAuthForBooking(selectedProf);
+                    } else {
+                      onOpenAuth();
+                    }
                   } else {
                     setSelectedProfessionalForBooking(selectedProf);
                   }

@@ -22,7 +22,8 @@ import {
   X,
   Sparkles,
   Smile,
-  Building2
+  Building2,
+  ExternalLink
 } from 'lucide-react';
 
 interface NavbarProps {
@@ -32,6 +33,7 @@ interface NavbarProps {
   onOpenRegister: (role: 'patient' | 'psychologist') => void;
   onSelectArticle: (article: KnowledgeArticle) => void;
   onSelectProfessional: (professional: User) => void;
+  onViewPublicProfile?: () => void;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({ 
@@ -41,6 +43,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenRegister,
   onSelectArticle,
   onSelectProfessional,
+  onViewPublicProfile,
 }) => {
   const { user, role, logout, firebaseUser } = useAuth();
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -405,6 +408,26 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </span>
                     </button>
 
+                    {isProf && onViewPublicProfile && (
+                      <button
+                        onClick={() => {
+                          onViewPublicProfile();
+                          setDropdownOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-xl transition-all mt-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-300">
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </div>
+                          <span>Minha Página Pública</span>
+                        </div>
+                        <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                          Abrir →
+                        </span>
+                      </button>
+                    )}
+
                     {isProf && (
                       <button
                         onClick={() => {
@@ -696,6 +719,18 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <UserIcon className="w-4 h-4 text-sky-700 dark:text-sky-400" />
                     <span>Meu Perfil</span>
                   </button>
+                  {onViewPublicProfile && (
+                    <button
+                      onClick={() => {
+                        onViewPublicProfile();
+                        setMobileMenuOpen(false);
+                      }}
+                      className="w-full text-left px-3 py-2.5 min-h-[44px] text-sm rounded-xl font-medium transition-colors flex items-center gap-2 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                    >
+                      <ExternalLink className="w-4 h-4 shrink-0" />
+                      <span>Minha Página Pública</span>
+                    </button>
+                  )}
                   <button
                     onClick={() => {
                       setActiveTab('clinic-unit');

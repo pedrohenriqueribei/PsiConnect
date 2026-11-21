@@ -24,6 +24,8 @@ interface BookingModalProps {
   psychologist: User;
   onBookingSuccess: (appointment: Appointment) => void;
   onOpenAuth: () => void;
+  initialDate?: string;
+  initialTime?: string;
 }
 
 export const BookingModal: React.FC<BookingModalProps> = ({
@@ -32,6 +34,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   psychologist,
   onBookingSuccess,
   onOpenAuth,
+  initialDate,
+  initialTime,
 }) => {
   const { user } = useAuth();
 
@@ -58,11 +62,26 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     };
   });
 
-  const [selectedDate, setSelectedDate] = useState<string>(availableDays[0].dateStr);
-  const [selectedTime, setSelectedTime] = useState<string>('');
+  const [selectedDate, setSelectedDate] = useState<string>(
+    initialDate && availableDays.some(d => d.dateStr === initialDate)
+      ? initialDate
+      : availableDays[0].dateStr
+  );
+  const [selectedTime, setSelectedTime] = useState<string>(initialTime || '');
   const [patientNotes, setPatientNotes] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
+    if (initialDate && availableDays.some(d => d.dateStr === initialDate)) {
+      setSelectedDate(initialDate);
+    }
+    if (initialTime) {
+      setSelectedTime(initialTime);
+    }
+    setErrorMsg('');
+  }, [isOpen, initialDate, initialTime]);
 
   if (!isOpen) return null;
 

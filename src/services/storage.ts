@@ -6,6 +6,7 @@ import {
   ChatMessage,
   PatientMatchingProfile,
   ProfessionalMatchingProfile,
+  PatientTestimonial,
 } from '../types';
 import { db, auth, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
 import {
@@ -52,6 +53,7 @@ class StorageService {
   private appointmentsCache: Appointment[] = [];
   private recordsCache: MedicalRecord[] = [];
   private messagesCache: ChatMessage[] = [];
+  private testimonialsCache: PatientTestimonial[] = [];
 
   private listeners: Set<() => void> = new Set();
   private isInitialized = false;
@@ -122,6 +124,14 @@ class StorageService {
         this.notifyListeners();
       }, (err) => console.warn('Messages listener:', err));
 
+      // 6. Patient Testimonials real-time listener
+      onSnapshot(collection(db, 'testimonials'), (snapshot) => {
+        const list: PatientTestimonial[] = [];
+        snapshot.forEach((d) => list.push(d.data() as PatientTestimonial));
+        this.testimonialsCache = list;
+        this.notifyListeners();
+      }, (err) => console.warn('Testimonials listener:', err));
+
       this.isInitialized = true;
     } catch (err) {
       console.warn('Failed to initialize Firestore sync in storage:', err);
@@ -155,6 +165,10 @@ class StorageService {
   // --- Auth & Users ---
   getUsers(): User[] {
     return this.usersCache;
+  }
+
+  getUserById(uid: string): User | undefined {
+    return this.usersCache.find(u => u.id === uid);
   }
 
   async fetchUsersFromFirestore(): Promise<User[]> {
@@ -611,6 +625,66 @@ class StorageService {
     } catch {
       onUpdate(this.getChatMessages(appointmentId));
       return () => {};
+    }
+  }
+
+  // --- Depoimentos de Pacientes ---
+  getTestimonials(professionalId?: string): PatientTestimonial[] {
+    const list = professionalId
+      ? this.testimonialsCache.filter(t => t.professionalId === professionalId)
+      : this.testimonialsCache;
+    return [...list].sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }
+
+  async fetchTestimonialsByProfessional(professionalId: string): Promise<PatientTestimonial[]> {
+    try {
+      const q = query(
+        collection(db, 'testimonials'),
+        where('professionalId', '==', professionalId)
+      );
+      const snapshot = await getDocs(q);
+      const fetched: PatientTestimonial[] = [];
+      snapshot.forEach(d => fetched.push(d.data() as PatientTestimonial));
+      const others = this.testimonialsCache.filter(t => t.professionalId !== professionalId);
+      this.testimonialsCache = [...fetched, ...others];
+      this.notifyListeners();
+      return this.getTestimonials(professionalId);
+    } catch (err) {
+      console.warn('Erro ao buscar depoimentos no Firestore:', err);
+      return this.getTestimonials(professionalId);
+    }
+  }
+
+  async addTestimonial(
+    data: Omit<PatientTestimonial, 'id' | 'createdAt'>
+  ): Promise<PatientTestimonial> {
+    const created: PatientTestimonial = {
+      ...data,
+      id: 'tst_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6),
+      createdAt: new Date().toISOString(),
+    };
+    this.testimonialsCache = [created, ...this.testimonialsCache];
+    this.notifyListeners();
+
+    const path = `testimonials/${created.id}`;
+    try {
+      await setDoc(doc(db, 'testimonials', created.id), stripUndefinedDeep(created));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+    }
+    return created;
+  }
+
+  async deleteTestimonial(id: string): Promise<void> {
+    this.testimonialsCache = this.testimonialsCache.filter(t => t.id !== id);
+    this.notifyListeners();
+    const path = `testimonials/${id}`;
+    try {
+      await deleteDoc(doc(db, 'testimonials', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, path);
     }
   }
 }

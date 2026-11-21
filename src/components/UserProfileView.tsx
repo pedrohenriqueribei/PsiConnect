@@ -11,6 +11,10 @@ import {
   SUGGESTED_FORMATIONS_BY_TYPE,
   SUGGESTED_SPECIALIZATIONS_BY_TYPE,
   CLINICAL_EXPERIENCE_TAGS,
+  ProfileGalleryPhoto,
+  ProfessionalReference,
+  InPersonLocation,
+  ONLINE_CARE_TOOL_OPTIONS,
   isProfessionalRole,
   isProfessionalAcceptingPatients
 } from '../types';
@@ -37,22 +41,28 @@ import {
   Compass,
   Video,
   DollarSign,
-  Clock,
   Award,
   GraduationCap,
   ExternalLink,
   Calendar,
   AlertCircle,
-  Upload,
   FolderOpen,
   Image as ImageIcon,
   Trash2,
-  Building2
+  Building2,
+  Globe,
+  Quote,
+  UserCheck,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Search
 } from 'lucide-react';
 import { ClinicUnitModule } from './clinicUnit/ClinicUnitModule';
 import { CameraCaptureModal } from './CameraCaptureModal';
-import { processImageFile } from '../utils/imageUtils';
-import { maskPhone } from '../utils/maskUtils';
+import { processImageFile, processClinicPhotoFile } from '../utils/imageUtils';
+import { maskPhone, maskCEP, fetchAddressByCEP } from '../utils/maskUtils';
+import { PROFESSIONAL_GALLERY_PRESETS } from '../data/professionalGalleryPresets';
 
 const AGE_GROUP_LABELS: Record<AgeGroup, string> = {
   '18-25': '18 a 25 anos (Jovem Adulto)',
@@ -99,10 +109,15 @@ const REASONS_FOR_CARE_OPTIONS = [
 
 interface UserProfileViewProps {
   onBack: () => void;
-  initialTab?: 'personal' | 'clinical' | 'clinicUnit' | 'security';
+  initialTab?: 'personal' | 'clinical' | 'clinicUnit' | 'publicProfile' | 'security';
+  onViewPublicProfile?: (profId: string) => void;
 }
 
-export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initialTab }) => {
+export const UserProfileView: React.FC<UserProfileViewProps> = ({
+  onBack,
+  initialTab,
+  onViewPublicProfile,
+}) => {
   const { user, role, updateProfile, firebaseUser } = useAuth();
 
   if (!user) {
@@ -125,10 +140,10 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
 
   const isProf = isProfessionalRole(role);
 
-  // Tabs: 'personal' | 'clinical' | 'clinicUnit' | 'security'
-  const [activeTab, setActiveTab] = useState<'personal' | 'clinical' | 'clinicUnit' | 'security'>(
-    initialTab || 'personal'
-  );
+  // Tabs: 'personal' | 'clinical' | 'clinicUnit' | 'publicProfile' | 'security'
+  const [activeTab, setActiveTab] = useState<
+    'personal' | 'clinical' | 'clinicUnit' | 'publicProfile' | 'security'
+  >(initialTab || 'personal');
 
   // Personal Fields
   const [name, setName] = useState(user.name || '');
@@ -140,9 +155,12 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
   const [customAvatarUrl, setCustomAvatarUrl] = useState('');
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
   const [isCameraModalOpen, setIsCameraModalOpen] = useState(false);
+  const [cameraTarget, setCameraTarget] = useState<'avatar' | 'gallery'>('avatar');
   const [avatarFeedbackMsg, setAvatarFeedbackMsg] = useState<string | null>(null);
+  const [avatarErrorMsg, setAvatarErrorMsg] = useState<string | null>(null);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const galleryFileInputRef = useRef<HTMLInputElement>(null);
 
   const handleOpenFilePicker = () => {
     if (fileInputRef.current) {
@@ -157,6 +175,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
 
     setIsProcessingImage(true);
     setAvatarFeedbackMsg(null);
+    setAvatarErrorMsg(null);
     try {
       const dataUrl = await processImageFile(file, 400, 0.88);
       setAvatar(dataUrl);
@@ -164,14 +183,35 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
       setTimeout(() => setAvatarFeedbackMsg(null), 4000);
     } catch (err: any) {
       console.error('Erro ao processar imagem:', err);
-      alert(err.message || 'Erro ao carregar a foto selecionada.');
+      setAvatarErrorMsg(err?.message || 'Erro ao carregar a foto selecionada.');
     } finally {
       setIsProcessingImage(false);
     }
   };
 
   const handlePhotoCaptured = (dataUrl: string) => {
+    if (cameraTarget === 'gallery') {
+      setGalleryPhotos(prev => {
+        if (prev.length >= 9) {
+          setGalleryErrorMsg('Sua galeria já atingiu o limite máximo de 9 fotos.');
+          return prev;
+        }
+        const nextPhoto: ProfileGalleryPhoto = {
+          id: `gal_${Date.now()}`,
+          url: dataUrl,
+          caption: `Ambiente do Consultório ${prev.length + 1}`,
+          category: 'consultorio',
+          order: prev.length,
+        };
+        setGalleryFeedbackMsg('Foto capturada e adicionada à galeria!');
+        setTimeout(() => setGalleryFeedbackMsg(null), 4000);
+        return [...prev, nextPhoto];
+      });
+      return;
+    }
+
     setAvatar(dataUrl);
+    setAvatarErrorMsg(null);
     setAvatarFeedbackMsg('Foto tirada com a câmera e aplicada com sucesso!');
     setTimeout(() => setAvatarFeedbackMsg(null), 4000);
   };
@@ -179,6 +219,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
   const handleRemovePhoto = () => {
     setAvatar('');
     setCustomAvatarUrl('');
+    setAvatarErrorMsg(null);
     setAvatarFeedbackMsg('Foto removida. O avatar com inicial será exibido.');
     setTimeout(() => setAvatarFeedbackMsg(null), 4000);
   };
@@ -310,9 +351,249 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
     user.patientProfile?.preferredGender || 'no_preference'
   );
 
+  // Public Profile: 9-Photo Gallery, References, Online Tools, Custom In-Person Location
+  const [galleryPhotos, setGalleryPhotos] = useState<ProfileGalleryPhoto[]>(
+    user.galleryPhotos || []
+  );
+  const [galleryUrlInput, setGalleryUrlInput] = useState('');
+  const [galleryUrlCaption, setGalleryUrlCaption] = useState('');
+  const [galleryUrlCategory, setGalleryUrlCategory] =
+    useState<NonNullable<ProfileGalleryPhoto['category']>>('consultorio');
+  const [isProcessingGalleryImage, setIsProcessingGalleryImage] = useState(false);
+  const [galleryFeedbackMsg, setGalleryFeedbackMsg] = useState<string | null>(null);
+  const [galleryErrorMsg, setGalleryErrorMsg] = useState<string | null>(null);
+
+  const [professionalReferences, setProfessionalReferences] = useState<ProfessionalReference[]>(
+    user.professionalReferences || []
+  );
+  const [newRefName, setNewRefName] = useState('');
+  const [newRefRole, setNewRefRole] = useState('');
+  const [newRefInstitution, setNewRefInstitution] = useState('');
+  const [newRefRelationship, setNewRefRelationship] = useState('Supervisão Clínica');
+  const [newRefYear, setNewRefYear] = useState(String(new Date().getFullYear()));
+  const [newRefQuote, setNewRefQuote] = useState('');
+  const [refFormError, setRefFormError] = useState<string | null>(null);
+
+  const [onlineTools, setOnlineTools] = useState<string[]>(() => {
+    if (user.onlineTools && user.onlineTools.length > 0) {
+      return user.onlineTools;
+    }
+    const base = ['clinical_forms', 'mood_tracker', 'encrypted_pep', 'session_chat'];
+    return user.defaultMeetingType === 'external'
+      ? ['external_video', ...base]
+      : ['native_webrtc', ...base];
+  });
+  const [customOnlineTools, setCustomOnlineTools] = useState<string[]>(
+    user.customOnlineTools || []
+  );
+  const [customOnlineToolInput, setCustomOnlineToolInput] = useState('');
+
+  const [inPersonLocation, setInPersonLocation] = useState<InPersonLocation>(() => ({
+    enabled: user.inPersonLocation?.enabled ?? false,
+    placeName: user.inPersonLocation?.placeName || '',
+    zipCode: user.inPersonLocation?.zipCode || '',
+    street: user.inPersonLocation?.street || '',
+    number: user.inPersonLocation?.number || '',
+    complement: user.inPersonLocation?.complement || '',
+    neighborhood: user.inPersonLocation?.neighborhood || '',
+    city: user.inPersonLocation?.city || user.city || '',
+    state: user.inPersonLocation?.state || user.state || '',
+    accessibilityNotes: user.inPersonLocation?.accessibilityNotes || '',
+    arrivalInstructions: user.inPersonLocation?.arrivalInstructions || '',
+    coordinates: user.inPersonLocation?.coordinates,
+  }));
+  const [isFetchingCep, setIsFetchingCep] = useState(false);
+  const [cepFeedback, setCepFeedback] = useState<string | null>(null);
+
   // UI status
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [saveLoading, setSaveLoading] = useState(false);
+
+  const handleOpenGalleryFilePicker = () => {
+    if (galleryFileInputRef.current) {
+      galleryFileInputRef.current.value = '';
+      galleryFileInputRef.current.click();
+    }
+  };
+
+  const handleGalleryFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    const remainingSlots = 9 - galleryPhotos.length;
+    if (remainingSlots <= 0) {
+      setGalleryErrorMsg('Sua galeria já possui 9 fotos. Remova uma antes de enviar outra.');
+      return;
+    }
+
+    setIsProcessingGalleryImage(true);
+    setGalleryErrorMsg(null);
+    setGalleryFeedbackMsg(null);
+    try {
+      const selectedFiles = files.slice(0, remainingSlots);
+      const added: ProfileGalleryPhoto[] = [];
+      for (let i = 0; i < selectedFiles.length; i += 1) {
+        const dataUrl = await processClinicPhotoFile(selectedFiles[i], 720, 0.72);
+        added.push({
+          id: `gal_${Date.now()}_${i}`,
+          url: dataUrl,
+          caption:
+            selectedFiles[i].name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 60) ||
+            `Foto do espaço ${galleryPhotos.length + i + 1}`,
+          category: 'consultorio',
+          order: galleryPhotos.length + i,
+        });
+      }
+      setGalleryPhotos(prev => [...prev, ...added].slice(0, 9));
+      setGalleryFeedbackMsg(
+        added.length === 1
+          ? 'Foto adicionada à galeria!'
+          : `${added.length} fotos adicionadas à galeria!`
+      );
+      setTimeout(() => setGalleryFeedbackMsg(null), 4000);
+    } catch (err: any) {
+      setGalleryErrorMsg(err?.message || 'Erro ao processar uma das fotos selecionadas.');
+    } finally {
+      setIsProcessingGalleryImage(false);
+    }
+  };
+
+  const handleAddGalleryUrl = () => {
+    const trimmed = galleryUrlInput.trim();
+    if (!trimmed) return;
+    if (galleryPhotos.length >= 9) {
+      setGalleryErrorMsg('Sua galeria já atingiu o limite máximo de 9 fotos.');
+      return;
+    }
+    setGalleryErrorMsg(null);
+    setGalleryPhotos(prev => [
+      ...prev,
+      {
+        id: `gal_${Date.now()}`,
+        url: trimmed,
+        caption: galleryUrlCaption.trim() || `Ambiente ${prev.length + 1}`,
+        category: galleryUrlCategory,
+        order: prev.length,
+      },
+    ]);
+    setGalleryUrlInput('');
+    setGalleryUrlCaption('');
+    setGalleryFeedbackMsg('Foto por URL adicionada à galeria!');
+    setTimeout(() => setGalleryFeedbackMsg(null), 3500);
+  };
+
+  const handleFillGalleryWithPresets = () => {
+    setGalleryErrorMsg(null);
+    setGalleryPhotos(prev => {
+      const existingUrls = new Set(prev.map(p => p.url));
+      const next = [...prev];
+      for (const preset of PROFESSIONAL_GALLERY_PRESETS) {
+        if (next.length >= 9) break;
+        if (!existingUrls.has(preset.url)) {
+          existingUrls.add(preset.url);
+          next.push({
+            id: `gal_preset_${Date.now()}_${next.length}`,
+            url: preset.url,
+            caption: preset.caption,
+            category: preset.category,
+            order: next.length,
+          });
+        }
+      }
+      return next.slice(0, 9);
+    });
+    setGalleryFeedbackMsg('Espaços modelo adicionados à sua galeria.');
+    setTimeout(() => setGalleryFeedbackMsg(null), 3500);
+  };
+
+  const handleUpdateGalleryPhoto = (
+    id: string,
+    patch: Partial<Pick<ProfileGalleryPhoto, 'caption' | 'category'>>
+  ) => {
+    setGalleryPhotos(prev => prev.map(p => (p.id === id ? { ...p, ...patch } : p)));
+  };
+
+  const handleMoveGalleryPhoto = (index: number, direction: -1 | 1) => {
+    const target = index + direction;
+    if (target < 0 || target >= galleryPhotos.length) return;
+    setGalleryPhotos(prev => {
+      const next = [...prev];
+      const [item] = next.splice(index, 1);
+      next.splice(target, 0, item);
+      return next.map((p, idx) => ({ ...p, order: idx }));
+    });
+  };
+
+  const handleDeleteGalleryPhoto = (id: string) => {
+    setGalleryPhotos(prev =>
+      prev.filter(p => p.id !== id).map((p, idx) => ({ ...p, order: idx }))
+    );
+  };
+
+  const handleAddReference = () => {
+    if (!newRefName.trim() || !newRefRole.trim()) {
+      setRefFormError('Informe o nome e o cargo/título da referência profissional.');
+      return;
+    }
+    setRefFormError(null);
+    const created: ProfessionalReference = {
+      id: `ref_${Date.now()}`,
+      name: newRefName.trim(),
+      roleOrTitle: newRefRole.trim(),
+      institutionOrCrp: newRefInstitution.trim() || undefined,
+      relationship: newRefRelationship.trim() || undefined,
+      verifiedYear: newRefYear.trim() || undefined,
+      quote: newRefQuote.trim() || undefined,
+    };
+    setProfessionalReferences(prev => [...prev, created]);
+    setNewRefName('');
+    setNewRefRole('');
+    setNewRefInstitution('');
+    setNewRefQuote('');
+  };
+
+  const handleRemoveReference = (id: string) => {
+    setProfessionalReferences(prev => prev.filter(r => r.id !== id));
+  };
+
+  const handleToggleOnlineTool = (toolId: string) => {
+    setOnlineTools(prev =>
+      prev.includes(toolId) ? prev.filter(t => t !== toolId) : [...prev, toolId]
+    );
+  };
+
+  const handleAddCustomOnlineTool = () => {
+    const val = customOnlineToolInput.trim();
+    if (!val) return;
+    if (!customOnlineTools.includes(val)) {
+      setCustomOnlineTools(prev => [...prev, val]);
+    }
+    setCustomOnlineToolInput('');
+  };
+
+  const handleLookupInPersonCep = async () => {
+    const cep = inPersonLocation.zipCode || '';
+    if (cep.replace(/\D/g, '').length !== 8) {
+      setCepFeedback('Informe um CEP completo com 8 dígitos para buscar o endereço.');
+      return;
+    }
+    setIsFetchingCep(true);
+    setCepFeedback(null);
+    const res = await fetchAddressByCEP(cep);
+    setIsFetchingCep(false);
+    if (!res) {
+      setCepFeedback('CEP não localizado automaticamente. Preencha os campos manualmente.');
+      return;
+    }
+    setInPersonLocation(prev => ({
+      ...prev,
+      street: res.street || prev.street,
+      neighborhood: res.neighborhood || prev.neighborhood,
+      city: res.city || prev.city,
+      state: res.state || prev.state,
+    }));
+    setCepFeedback('Endereço preenchido via ViaCEP.');
+  };
 
   const handleToggleTag = (list: string[], setList: (val: string[]) => void, tag: string) => {
     if (list.includes(tag)) {
@@ -394,6 +675,27 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
       updatedData.clinicalTags = clinicalTags;
       updatedData.defaultMeetingType = defaultMeetingType;
       updatedData.externalMeetingUrl = externalMeetingUrl.trim();
+      updatedData.galleryPhotos = galleryPhotos.slice(0, 9).map((p, idx) => ({
+        ...p,
+        order: idx,
+        caption: p.caption?.trim() || undefined,
+      }));
+      updatedData.professionalReferences = professionalReferences;
+      updatedData.onlineTools = onlineTools;
+      updatedData.customOnlineTools = customOnlineTools;
+      updatedData.inPersonLocation = {
+        ...inPersonLocation,
+        placeName: inPersonLocation.placeName?.trim() || undefined,
+        zipCode: inPersonLocation.zipCode?.trim() || undefined,
+        street: inPersonLocation.street?.trim() || undefined,
+        number: inPersonLocation.number?.trim() || undefined,
+        complement: inPersonLocation.complement?.trim() || undefined,
+        neighborhood: inPersonLocation.neighborhood?.trim() || undefined,
+        city: inPersonLocation.city?.trim() || undefined,
+        state: inPersonLocation.state?.trim().toUpperCase() || undefined,
+        accessibilityNotes: inPersonLocation.accessibilityNotes?.trim() || undefined,
+        arrivalInstructions: inPersonLocation.arrivalInstructions?.trim() || undefined,
+      };
 
       const currentAccepting = isProfessionalAcceptingPatients(user);
       updatedData.isAcceptingNewPatients = currentAccepting;
@@ -466,13 +768,26 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
           </div>
         </div>
 
-        <button
-          onClick={onBack}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors self-start sm:self-auto"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Voltar ao Painel</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+          {isProf && onViewPublicProfile && (
+            <button
+              type="button"
+              onClick={() => onViewPublicProfile(user.id)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-xl transition-colors shadow-2xs"
+            >
+              <Globe className="w-3.5 h-3.5" />
+              <span>Ver Página Pública</span>
+              <ExternalLink className="w-3 h-3 opacity-80" />
+            </button>
+          )}
+          <button
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Voltar ao Painel</span>
+          </button>
+        </div>
       </div>
 
       {/* Success Banner */}
@@ -490,7 +805,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
         </div>
       )}
 
-      {/* Hidden file input for gallery upload */}
+      {/* Hidden file inputs for avatar & gallery upload */}
       <input
         type="file"
         ref={fileInputRef}
@@ -498,6 +813,31 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
         onChange={handleFileSelected}
         className="hidden"
       />
+      <input
+        type="file"
+        ref={galleryFileInputRef}
+        accept="image/*"
+        multiple
+        onChange={handleGalleryFilesSelected}
+        className="hidden"
+      />
+
+      {/* Avatar Error Alert */}
+      {avatarErrorMsg && (
+        <div className="p-3.5 bg-rose-50 dark:bg-rose-950/70 border border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200 text-xs rounded-2xl flex items-center justify-between gap-3 shadow-xs">
+          <div className="flex items-center gap-2.5">
+            <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span className="font-semibold">{avatarErrorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAvatarErrorMsg(null)}
+            className="text-rose-500 hover:text-rose-700 dark:text-rose-400"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Avatar Feedback Alert */}
       {avatarFeedbackMsg && (
@@ -781,6 +1121,22 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
             <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block ml-0.5" title="Unidade clínica vinculada" />
           )}
         </button>
+
+        {isProf && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('publicProfile')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors whitespace-nowrap ${
+              activeTab === 'publicProfile'
+                ? 'bg-sky-700 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Globe className="w-3.5 h-3.5" />
+            <span>Página Pública & Galeria</span>
+            <span className="text-[10px] opacity-80 tabular-nums">({galleryPhotos.length}/9)</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -1596,6 +1952,880 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
           </div>
         )}
 
+        {/* TAB: PÁGINA PÚBLICA & GALERIA DE 9 FOTOS */}
+        {activeTab === 'publicProfile' && isProf && (
+          <div className="space-y-6">
+            {/* 1. Galeria de até 9 Fotos */}
+            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-5 shadow-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <ImageIcon className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+                    <span>Galeria do Espaço & Teleatendimento (até 9 fotos)</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Exibida em grade editorial 3×3 na sua página pública global. Slots vazios são completados automaticamente com fotos do consultório modelo ou unidade clínica.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCameraTarget('gallery');
+                      setIsCameraModalOpen(true);
+                    }}
+                    disabled={galleryPhotos.length >= 9}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-50 rounded-xl transition-colors"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Câmera</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenGalleryFilePicker}
+                    disabled={galleryPhotos.length >= 9 || isProcessingGalleryImage}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 rounded-xl border border-slate-200 dark:border-slate-700 transition-colors"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>{isProcessingGalleryImage ? 'Processando...' : 'Enviar Fotos'}</span>
+                  </button>
+                  {galleryPhotos.length < 9 && (
+                    <button
+                      type="button"
+                      onClick={handleFillGalleryWithPresets}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-sky-800 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 rounded-xl border border-sky-200 dark:border-sky-800 transition-colors"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Completar com Studio</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {galleryErrorMsg && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    {galleryErrorMsg}
+                  </span>
+                  <button type="button" onClick={() => setGalleryErrorMsg(null)}>
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {galleryFeedbackMsg && (
+                <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    {galleryFeedbackMsg}
+                  </span>
+                  <button type="button" onClick={() => setGalleryFeedbackMsg(null)}>
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {/* Grid 3x3 preview + inline caption/category/order editor */}
+              {galleryPhotos.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {galleryPhotos.map((photo, idx) => (
+                    <div
+                      key={photo.id}
+                      className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 overflow-hidden flex flex-col"
+                    >
+                      <div className="relative aspect-[4/3] bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                        <img
+                          src={photo.url}
+                          alt={photo.caption || `Foto ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md bg-slate-900/75 text-white text-[10px] font-bold tabular-nums">
+                          #{idx + 1}
+                        </span>
+                        <div className="absolute top-2 right-2 flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleMoveGalleryPhoto(idx, -1)}
+                            disabled={idx === 0}
+                            className="p-1.5 rounded-lg bg-slate-900/75 text-white hover:bg-slate-900 disabled:opacity-30"
+                            title="Mover para trás"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleMoveGalleryPhoto(idx, 1)}
+                            disabled={idx === galleryPhotos.length - 1}
+                            className="p-1.5 rounded-lg bg-slate-900/75 text-white hover:bg-slate-900 disabled:opacity-30"
+                            title="Mover para frente"
+                          >
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteGalleryPhoto(photo.id)}
+                            className="p-1.5 rounded-lg bg-rose-600/90 text-white hover:bg-rose-700"
+                            title="Remover foto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="p-3 space-y-2">
+                        <input
+                          type="text"
+                          value={photo.caption || ''}
+                          onChange={e =>
+                            handleUpdateGalleryPhoto(photo.id, { caption: e.target.value })
+                          }
+                          placeholder="Legenda da foto..."
+                          className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white"
+                        />
+                        <select
+                          value={photo.category || 'consultorio'}
+                          onChange={e =>
+                            handleUpdateGalleryPhoto(photo.id, {
+                              category: e.target.value as ProfileGalleryPhoto['category'],
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 text-[11px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-300"
+                        >
+                          <option value="consultorio">Consultório</option>
+                          <option value="teleconsulta">Teleatendimento</option>
+                          <option value="recepcao">Recepção</option>
+                          <option value="ambiente">Ambiente</option>
+                          <option value="certificacao">Formação & Acervo</option>
+                          <option value="outro">Outro</option>
+                        </select>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="p-6 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-2 bg-slate-50/70 dark:bg-slate-800/30">
+                  <ImageIcon className="w-8 h-8 text-slate-400 mx-auto" />
+                  <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    Nenhuma foto personalizada adicionada ainda
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                    Envie fotos reais do seu espaço ou clique em "Completar com Studio" para preencher os 9 quadros da galeria imediatamente.
+                  </p>
+                </div>
+              )}
+
+              {/* Add by URL */}
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <input
+                  type="url"
+                  value={galleryUrlInput}
+                  onChange={e => setGalleryUrlInput(e.target.value)}
+                  placeholder="Adicionar por URL (https://...)"
+                  className="sm:col-span-5 px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                />
+                <input
+                  type="text"
+                  value={galleryUrlCaption}
+                  onChange={e => setGalleryUrlCaption(e.target.value)}
+                  placeholder="Legenda opcional"
+                  className="sm:col-span-4 px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                />
+                <select
+                  value={galleryUrlCategory}
+                  onChange={e =>
+                    setGalleryUrlCategory(
+                      e.target.value as NonNullable<ProfileGalleryPhoto['category']>
+                    )
+                  }
+                  className="sm:col-span-2 px-2.5 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-800 dark:text-slate-200"
+                >
+                  <option value="consultorio">Consultório</option>
+                  <option value="teleconsulta">Teleconsulta</option>
+                  <option value="recepcao">Recepção</option>
+                  <option value="ambiente">Ambiente</option>
+                  <option value="certificacao">Acervo</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleAddGalleryUrl}
+                  disabled={!galleryUrlInput.trim() || galleryPhotos.length >= 9}
+                  className="sm:col-span-1 px-3 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-40 rounded-xl flex items-center justify-center"
+                  title="Adicionar foto por URL"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* 2. Mensagem de Boas-vindas, Formações & Especialidades */}
+            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-5 shadow-xs">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <GraduationCap className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+                  <span>Apresentação Editorial, Formações & Especializações</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Informações exibidas em destaque na seção profissional do seu perfil público.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Mensagem de Boas-vindas aos Novos Pacientes
+                </label>
+                <textarea
+                  rows={2}
+                  value={welcomeIntro}
+                  onChange={e => setWelcomeIntro(e.target.value)}
+                  placeholder="Ex: Acolho adultos e casais em um espaço de escuta ética, sem julgamentos e no seu ritmo..."
+                  className="w-full p-3 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-2xl text-slate-900 dark:text-white leading-relaxed"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {/* Formações */}
+                <div className="space-y-2.5">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Formação Acadêmica & Titulações
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(SUGGESTED_FORMATIONS_BY_TYPE[selectedType] || []).map(item => {
+                      const active = formations.includes(item);
+                      return (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => handleToggleTag(formations, setFormations, item)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                            active
+                              ? 'bg-sky-700 text-white border-sky-700'
+                              : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {item}
+                        </button>
+                      );
+                    })}
+                    {formations
+                      .filter(f => !(SUGGESTED_FORMATIONS_BY_TYPE[selectedType] || []).includes(f))
+                      .map(customF => (
+                        <button
+                          key={customF}
+                          type="button"
+                          onClick={() => handleToggleTag(formations, setFormations, customF)}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-medium border bg-sky-700 text-white border-sky-700 inline-flex items-center gap-1"
+                        >
+                          <span>{customF}</span>
+                          <X className="w-3 h-3" />
+                        </button>
+                      ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={customFormationInput}
+                      onChange={e => setCustomFormationInput(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddFormation();
+                        }
+                      }}
+                      placeholder="Adicionar formação personalizada..."
+                      className="flex-1 px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddFormation}
+                      className="px-3 py-1.5 text-xs font-bold bg-slate-800 dark:bg-slate-700 text-white rounded-xl"
+                    >
+                      Adicionar
+                    </button>
+                  </div>
+                </div>
+
+                {/* Especializações */}
+                <div className="space-y-2.5">
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                    Especializações Clínicas
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(SUGGESTED_SPECIALIZATIONS_BY_TYPE[selectedType] || []).map(item => {
+                      const active = specializations.includes(item);
+                      return (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => handleToggleTag(specializations, setSpecializations, item)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                            active
+                              ? 'bg-emerald-700 text-white border-emerald-700'
+                              : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {item}
+                        </button>
+                      );
+                    })}
+                    {specializations
+                      .filter(
+                        s => !(SUGGESTED_SPECIALIZATIONS_BY_TYPE[selectedType] || []).includes(s)
+                      )
+                      .map(customS => (
+                        <button
+                          key={customS}
+                          type="button"
+                          onClick={() =>
+                            handleToggleTag(specializations, setSpecializations, customS)
+                          }
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-medium border bg-emerald-700 text-white border-emerald-700 inline-flex items-center gap-1"
+                        >
+                          <span>{customS}</span>
+                          <X className="w-3 h-3" />
+                        </button>
+                      ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={customSpecializationInput}
+                      onChange={e => setCustomSpecializationInput(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddSpecialization();
+                        }
+                      }}
+                      placeholder="Adicionar especialização..."
+                      className="flex-1 px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddSpecialization}
+                      className="px-3 py-1.5 text-xs font-bold bg-slate-800 dark:bg-slate-700 text-white rounded-xl"
+                    >
+                      Adicionar
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Áreas de Experiência (clinicalTags) */}
+              <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  Principais Demandas & Áreas de Experiência
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {CLINICAL_EXPERIENCE_TAGS.map(tag => {
+                    const active = clinicalTags.includes(tag);
+                    return (
+                      <button
+                        key={tag}
+                        type="button"
+                        onClick={() => handleToggleTag(clinicalTags, setClinicalTags, tag)}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                          active
+                            ? 'bg-sky-700 text-white border-sky-700'
+                            : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        {tag}
+                      </button>
+                    );
+                  })}
+                  {clinicalTags
+                    .filter(t => !(CLINICAL_EXPERIENCE_TAGS as readonly string[]).includes(t))
+                    .map(customT => (
+                      <button
+                        key={customT}
+                        type="button"
+                        onClick={() => handleToggleTag(clinicalTags, setClinicalTags, customT)}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-medium border bg-sky-700 text-white border-sky-700 inline-flex items-center gap-1"
+                      >
+                        <span>{customT}</span>
+                        <X className="w-3 h-3" />
+                      </button>
+                    ))}
+                </div>
+                <div className="flex gap-2 max-w-md">
+                  <input
+                    type="text"
+                    value={customClinicalTagInput}
+                    onChange={e => setCustomClinicalTagInput(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddClinicalTag();
+                      }
+                    }}
+                    placeholder="Outra demanda clínica..."
+                    className="flex-1 px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddClinicalTag}
+                    className="px-3 py-1.5 text-xs font-bold bg-slate-800 dark:bg-slate-700 text-white rounded-xl"
+                  >
+                    Adicionar
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* 3. Referências Profissionais */}
+            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-5 shadow-xs">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <UserCheck className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+                  <span>Referências Profissionais & Supervisores</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Indicações de supervisores clínicos, pares, instituições ou coordenações que atestam sua trajetória ética.
+                </p>
+              </div>
+
+              {professionalReferences.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {professionalReferences.map(refItem => (
+                    <div
+                      key={refItem.id}
+                      className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1.5 relative"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveReference(refItem.id)}
+                        className="absolute top-3 right-3 p-1 text-slate-400 hover:text-rose-600 rounded-lg"
+                        title="Remover referência"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                      <div className="text-xs font-bold text-slate-900 dark:text-white pr-6">
+                        {refItem.name}
+                      </div>
+                      <div className="text-[11px] font-medium text-sky-700 dark:text-sky-400">
+                        {refItem.roleOrTitle}
+                      </div>
+                      {(refItem.institutionOrCrp || refItem.relationship || refItem.verifiedYear) && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {[refItem.institutionOrCrp, refItem.relationship, refItem.verifiedYear]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </div>
+                      )}
+                      {refItem.quote && (
+                        <p className="text-[11px] italic text-slate-600 dark:text-slate-300 pt-1 flex items-start gap-1.5">
+                          <Quote className="w-3 h-3 shrink-0 mt-0.5 text-slate-400" />
+                          <span>"{refItem.quote}"</span>
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="p-4 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-3">
+                <div className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  Adicionar Nova Referência Profissional
+                </div>
+                {refFormError && (
+                  <p className="text-xs text-rose-600 dark:text-rose-400 font-medium">
+                    {refFormError}
+                  </p>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    value={newRefName}
+                    onChange={e => setNewRefName(e.target.value)}
+                    placeholder="Nome completo (ex: Dra. Helena Vasconcelos)"
+                    className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                  <input
+                    type="text"
+                    value={newRefRole}
+                    onChange={e => setNewRefRole(e.target.value)}
+                    placeholder="Cargo ou titulação (ex: Supervisora Clínica em TCC)"
+                    className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                  <input
+                    type="text"
+                    value={newRefInstitution}
+                    onChange={e => setNewRefInstitution(e.target.value)}
+                    placeholder="Instituição ou CRP (ex: CRP 06/98120 · USP)"
+                    className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={newRefRelationship}
+                      onChange={e => setNewRefRelationship(e.target.value)}
+                      placeholder="Vínculo"
+                      className="col-span-2 px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                    />
+                    <input
+                      type="text"
+                      value={newRefYear}
+                      onChange={e => setNewRefYear(e.target.value)}
+                      placeholder="Ano"
+                      maxLength={4}
+                      className="px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white text-center tabular-nums"
+                    />
+                  </div>
+                </div>
+                <textarea
+                  rows={2}
+                  value={newRefQuote}
+                  onChange={e => setNewRefQuote(e.target.value)}
+                  placeholder="Recomendação ou breve depoimento do colega/supervisor (opcional)..."
+                  className="w-full p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleAddReference}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-xl transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Incluir Referência</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* 4. Ferramentas de Atendimento On-line */}
+            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-5 shadow-xs">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                  <Video className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+                  <span>Ferramentas de Atendimento On-line</span>
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Selecione os recursos digitais integrados que você oferece aos pacientes em teleconsulta.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {ONLINE_CARE_TOOL_OPTIONS.map(tool => {
+                  const selected = onlineTools.includes(tool.id);
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => handleToggleOnlineTool(tool.id)}
+                      className={`p-3.5 rounded-2xl border text-left transition-all ${
+                        selected
+                          ? 'border-sky-600 bg-sky-50/80 dark:bg-sky-950/50 text-sky-950 dark:text-sky-100'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40 text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold">{tool.label}</span>
+                        <span
+                          className={`w-5 h-5 rounded-md flex items-center justify-center border ${
+                            selected
+                              ? 'bg-sky-700 border-sky-700 text-white'
+                              : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900'
+                          }`}
+                        >
+                          {selected && <Check className="w-3.5 h-3.5" />}
+                        </span>
+                      </div>
+                      <p className="text-[11px] opacity-80 mt-1 leading-snug">{tool.description}</p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Ferramentas extras personalizadas */}
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Ferramentas ou Plataformas Complementares
+                </label>
+                {customOnlineTools.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {customOnlineTools.map(toolName => (
+                      <button
+                        key={toolName}
+                        type="button"
+                        onClick={() =>
+                          setCustomOnlineTools(prev => prev.filter(t => t !== toolName))
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200"
+                      >
+                        <span>{toolName}</span>
+                        <X className="w-3 h-3 text-slate-400" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="flex gap-2 max-w-md">
+                  <input
+                    type="text"
+                    value={customOnlineToolInput}
+                    onChange={e => setCustomOnlineToolInput(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCustomOnlineTool();
+                      }
+                    }}
+                    placeholder="Ex: Áudios guiados de Mindfulness, WhatsApp de suporte..."
+                    className="flex-1 px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomOnlineTool}
+                    className="px-3.5 py-2 text-xs font-bold bg-slate-800 dark:bg-slate-700 text-white rounded-xl"
+                  >
+                    Adicionar
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* 5. Local de Atendimento Presencial */}
+            <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-5 shadow-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                    <MapPin className="w-5 h-5 text-sky-700 dark:text-sky-400" />
+                    <span>Local de Atendimento Presencial</span>
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Se você já possui uma Unidade Clínica vinculada, ela é exibida automaticamente no seu perfil público. Caso contrário, configure abaixo seu consultório presencial.
+                  </p>
+                </div>
+                {(user.clinicUnitId || user.clinicUnit) && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('clinicUnit')}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 rounded-xl shrink-0"
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>Gerenciar Unidade Vinculada</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Oferecer endereço presencial dedicado no perfil público
+                  </div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Desative se atender exclusivamente por teleconsulta on-line (sem unidade física).
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInPersonLocation(prev => ({ ...prev, enabled: !prev.enabled }))
+                  }
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                    inPersonLocation.enabled
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {inPersonLocation.enabled ? 'Ativo' : 'Inativo'}
+                </button>
+              </div>
+
+              {inPersonLocation.enabled && (
+                <div className="space-y-4 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Nome do Consultório / Clínica
+                      </label>
+                      <input
+                        type="text"
+                        value={inPersonLocation.placeName || ''}
+                        onChange={e =>
+                          setInPersonLocation(prev => ({ ...prev, placeName: e.target.value }))
+                        }
+                        placeholder="Ex: Consultório Paulista · Conjunto 804"
+                        className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        CEP
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={inPersonLocation.zipCode || ''}
+                          onChange={e =>
+                            setInPersonLocation(prev => ({
+                              ...prev,
+                              zipCode: maskCEP(e.target.value),
+                            }))
+                          }
+                          placeholder="01310-100"
+                          maxLength={9}
+                          className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleLookupInPersonCep}
+                          disabled={isFetchingCep}
+                          className="px-2.5 py-2 bg-sky-700 hover:bg-sky-800 text-white rounded-xl shrink-0"
+                          title="Buscar endereço pelo CEP"
+                        >
+                          {isFetchingCep ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Search className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {cepFeedback && (
+                    <p className="text-[11px] text-sky-700 dark:text-sky-400 font-medium">
+                      {cepFeedback}
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div className="sm:col-span-3">
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Logradouro (Rua / Avenida)
+                      </label>
+                      <input
+                        type="text"
+                        value={inPersonLocation.street || ''}
+                        onChange={e =>
+                          setInPersonLocation(prev => ({ ...prev, street: e.target.value }))
+                        }
+                        placeholder="Av. Paulista"
+                        className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Número
+                      </label>
+                      <input
+                        type="text"
+                        value={inPersonLocation.number || ''}
+                        onChange={e =>
+                          setInPersonLocation(prev => ({ ...prev, number: e.target.value }))
+                        }
+                        placeholder="1578"
+                        className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Complemento
+                      </label>
+                      <input
+                        type="text"
+                        value={inPersonLocation.complement || ''}
+                        onChange={e =>
+                          setInPersonLocation(prev => ({ ...prev, complement: e.target.value }))
+                        }
+                        placeholder="Sala 42"
+                        className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Bairro
+                      </label>
+                      <input
+                        type="text"
+                        value={inPersonLocation.neighborhood || ''}
+                        onChange={e =>
+                          setInPersonLocation(prev => ({ ...prev, neighborhood: e.target.value }))
+                        }
+                        placeholder="Bela Vista"
+                        className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Cidade
+                      </label>
+                      <input
+                        type="text"
+                        value={inPersonLocation.city || ''}
+                        onChange={e =>
+                          setInPersonLocation(prev => ({ ...prev, city: e.target.value }))
+                        }
+                        placeholder="São Paulo"
+                        className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        UF
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={2}
+                        value={inPersonLocation.state || ''}
+                        onChange={e =>
+                          setInPersonLocation(prev => ({
+                            ...prev,
+                            state: e.target.value.toUpperCase(),
+                          }))
+                        }
+                        placeholder="SP"
+                        className="w-full px-3 py-2 text-xs text-center uppercase bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Acessibilidade & Estacionamento
+                      </label>
+                      <input
+                        type="text"
+                        value={inPersonLocation.accessibilityNotes || ''}
+                        onChange={e =>
+                          setInPersonLocation(prev => ({
+                            ...prev,
+                            accessibilityNotes: e.target.value,
+                          }))
+                        }
+                        placeholder="Ex: Elevador acessível, convênio com estacionamento..."
+                        className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                        Instruções de Chegada
+                      </label>
+                      <input
+                        type="text"
+                        value={inPersonLocation.arrivalInstructions || ''}
+                        onChange={e =>
+                          setInPersonLocation(prev => ({
+                            ...prev,
+                            arrivalInstructions: e.target.value,
+                          }))
+                        }
+                        placeholder="Ex: Identificar-se na portaria e aguardar na sala 42."
+                        className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* TAB 3: SEGURANÇA & PRIVACIDADE */}
         {activeTab === 'security' && (
           <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 space-y-6 shadow-xs transition-colors">
@@ -1689,7 +2919,10 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({ onBack, initia
       {/* Interactive In-App Camera Modal */}
       <CameraCaptureModal
         isOpen={isCameraModalOpen}
-        onClose={() => setIsCameraModalOpen(false)}
+        onClose={() => {
+          setIsCameraModalOpen(false);
+          setCameraTarget('avatar');
+        }}
         onCapture={handlePhotoCaptured}
       />
     </div>

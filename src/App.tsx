@@ -9,7 +9,7 @@ import { LandingHero } from './components/LandingHero';
 import { VirtualRoom } from './components/VirtualRoom';
 import { PatientMatchingModal } from './components/PatientMatchingModal';
 import { Appointment, isProfessionalRole, UserRole, User } from './types';
-import { Shield, Heart, PhoneCall, CheckCircle2 } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 import { clinicalFormStorage } from './services/clinicalFormStorage';
 import { ClinicalForm, FormDispatch } from './types/clinicalForm';
 import { FormFillModal } from './components/clinicalForms/FormFillModal';
@@ -21,7 +21,11 @@ import { ClinicUnit } from './types/clinicUnit';
 import { PublicClinicModal } from './components/clinicUnit/PublicClinicModal';
 import { ArticleModal } from './components/ArticleModal';
 import { KNOWLEDGE_ARTICLES, KnowledgeArticle } from './data/knowledgeArticles';
-import { ProfessionalPreviewModal } from './components/ProfessionalPreviewModal';
+import { PublicProfessionalProfile } from './components/PublicProfessionalProfile';
+import { LoginPage, AuthRedirectContext } from './components/LoginPage';
+import { storage } from './services/storage';
+
+const PENDING_REDIRECT_STORAGE_KEY = 'psiconnect_pending_redirect';
 
 const PROF_TABS = new Set([
   'agenda',
@@ -32,6 +36,7 @@ const PROF_TABS = new Set([
   'journey',
   'profile',
   'clinic-unit',
+  'public-profile',
   'contact',
 ]);
 
@@ -42,17 +47,65 @@ const PATIENT_TABS = new Set([
   'patient_records',
   'mood_tracker',
   'profile',
+  'public-profile',
   'contact',
 ]);
 
-const PUBLIC_TABS = new Set(['home', 'catalog', 'contact']);
+const PUBLIC_TABS = new Set(['home', 'catalog', 'contact', 'public-profile', 'login']);
+
+const extractProfessionalIdFromPath = (pathname: string): string | null => {
+  const match = pathname.match(/^\/profissional\/([^/?#]+)/i);
+  if (!match || !match[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+};
+
+const readAuthRedirectFromLocationOrStorage = (): AuthRedirectContext | null => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const redirectParam = params.get('redirect');
+    if (redirectParam && redirectParam.startsWith('/')) {
+      const profId = extractProfessionalIdFromPath(redirectParam) || undefined;
+      const profUser = profId ? storage.getUserById(profId) : undefined;
+      const actionParam = params.get('action');
+      return {
+        returnTo: redirectParam,
+        action:
+          actionParam === 'testimonial'
+            ? 'testimonial'
+            : actionParam === 'book'
+            ? 'book'
+            : undefined,
+        professionalId: profId,
+        professionalName: profUser?.name,
+        professionalAvatar: profUser?.avatar,
+        date: params.get('date') || undefined,
+        time: params.get('time') || undefined,
+      };
+    }
+
+    const raw = window.sessionStorage.getItem(PENDING_REDIRECT_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as AuthRedirectContext;
+      if (parsed && typeof parsed.returnTo === 'string' && parsed.returnTo.startsWith('/')) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore storage/URL errors
+  }
+  return null;
+};
 
 const getDefaultDashboardTab = (isProf: boolean): string => (isProf ? 'agenda' : 'catalog');
 
 const resolveTabForAuthState = (tab: string, currentUser: User | null): string => {
   if (currentUser) {
     const prof = isProfessionalRole(currentUser.role);
-    if (tab === 'home') {
+    if (tab === 'home' || tab === 'login') {
       return getDefaultDashboardTab(prof);
     }
     if (prof && !PROF_TABS.has(tab)) {
@@ -68,6 +121,10 @@ const resolveTabForAuthState = (tab: string, currentUser: User | null): string =
 };
 
 const resolveTabFromPathname = (pathname: string, currentUser: User | null): string => {
+  if (extractProfessionalIdFromPath(pathname)) {
+    return resolveTabForAuthState('public-profile', currentUser);
+  }
+
   const clean = pathname.replace(/\/+$/, '').toLowerCase() || '/';
   let mapped = 'home';
 
@@ -75,10 +132,12 @@ const resolveTabFromPathname = (pathname: string, currentUser: User | null): str
     case '/':
     case '/home':
     case '/inicio':
+      mapped = 'home';
+      break;
     case '/login':
     case '/cadastro':
     case '/register':
-      mapped = 'home';
+      mapped = 'login';
       break;
     case '/painel':
     case '/dashboard':
@@ -149,7 +208,20 @@ const resolveTabFromPathname = (pathname: string, currentUser: User | null): str
   return resolveTabForAuthState(mapped, currentUser);
 };
 
-const getPathForTab = (tab: string, currentUser: User | null): string => {
+const getPathForTab = (
+  tab: string,
+  currentUser: User | null,
+  publicProfileId?: string | null
+): string => {
+  if (tab === 'public-profile') {
+    return publicProfileId
+      ? `/profissional/${encodeURIComponent(publicProfileId)}`
+      : '/especialistas';
+  }
+  if (tab === 'login') {
+    return '/login';
+  }
+
   if (currentUser) {
     const prof = isProfessionalRole(currentUser.role);
     if ((prof && tab === 'agenda') || (!prof && tab === 'catalog')) {
@@ -198,16 +270,28 @@ const MainApp: React.FC = () => {
   const isProf = isProfessionalRole(role);
 
   // Tab state: redirects to dashboard panel when logged in, or 'home' when logged out
+  const [publicProfileId, setPublicProfileId] = useState<string | null>(() =>
+    extractProfessionalIdFromPath(window.location.pathname)
+  );
+  const [pendingAuthRedirect, setPendingAuthRedirect] = useState<AuthRedirectContext | null>(() =>
+    readAuthRedirectFromLocationOrStorage()
+  );
+  const [autoOpenProfileBooking, setAutoOpenProfileBooking] = useState<boolean>(false);
+  const [preselectedProfileSlot, setPreselectedProfileSlot] = useState<{
+    date?: string;
+    time?: string;
+  } | null>(null);
+  const [loginPageMode, setLoginPageMode] = useState<'login' | 'register'>(() => {
+    const lower = window.location.pathname.toLowerCase();
+    return lower.startsWith('/cadastro') || lower.startsWith('/register') ? 'register' : 'login';
+  });
+  const [loginPageRole, setLoginPageRole] = useState<UserRole>('patient');
+
   const [activeTab, setActiveTab] = useState<string>(() =>
     resolveTabFromPathname(window.location.pathname, user)
   );
   const [navNonce, setNavNonce] = useState<number>(0);
   const [selectedArticle, setSelectedArticle] = useState<KnowledgeArticle | null>(null);
-  const [previewProfessional, setPreviewProfessional] = useState<User | null>(null);
-  const [externalCatalogSearch, setExternalCatalogSearch] = useState<{
-    query: string;
-    nonce: number;
-  } | null>(null);
 
   // Direct share link form modal
   const [sharedFormToFill, setSharedFormToFill] = useState<{
@@ -261,6 +345,88 @@ const MainApp: React.FC = () => {
   // Active Virtual Room
   const [activeRoomAppointment, setActiveRoomAppointment] = useState<Appointment | null>(null);
 
+  const savePendingRedirect = (ctx: AuthRedirectContext | null) => {
+    setPendingAuthRedirect(ctx);
+    try {
+      if (ctx) {
+        window.sessionStorage.setItem(PENDING_REDIRECT_STORAGE_KEY, JSON.stringify(ctx));
+      } else {
+        window.sessionStorage.removeItem(PENDING_REDIRECT_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const navigateToProfessionalProfile = (
+    profId: string,
+    options?: { autoOpenBooking?: boolean; date?: string; time?: string }
+  ) => {
+    const targetPath = `/profissional/${encodeURIComponent(profId)}`;
+    setPublicProfileId(profId);
+    setAutoOpenProfileBooking(Boolean(options?.autoOpenBooking));
+    setPreselectedProfileSlot(
+      options?.date || options?.time ? { date: options.date, time: options.time } : null
+    );
+    if (window.location.pathname !== targetPath || window.location.search) {
+      window.history.pushState(
+        { tab: 'public-profile', professionalId: profId },
+        '',
+        targetPath
+      );
+    }
+    setActiveTab('public-profile');
+    setNavNonce(n => n + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const navigateToLogin = (
+    redirectCtx?: AuthRedirectContext | null,
+    mode: 'login' | 'register' = 'login',
+    defaultRole: UserRole = 'patient'
+  ) => {
+    savePendingRedirect(redirectCtx || null);
+    setLoginPageMode(mode);
+    setLoginPageRole(defaultRole);
+    const params = new URLSearchParams();
+    if (redirectCtx?.returnTo) params.set('redirect', redirectCtx.returnTo);
+    if (redirectCtx?.action) params.set('action', redirectCtx.action);
+    if (redirectCtx?.date) params.set('date', redirectCtx.date);
+    if (redirectCtx?.time) params.set('time', redirectCtx.time);
+    const qs = params.toString();
+    const targetUrl = qs ? `/login?${qs}` : '/login';
+    window.history.pushState({ tab: 'login' }, '', targetUrl);
+    setActiveTab('login');
+    setNavNonce(n => n + 1);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleAuthSuccessReturn = (loggedUser: User) => {
+    const activeRedirect = pendingAuthRedirect || readAuthRedirectFromLocationOrStorage();
+    savePendingRedirect(null);
+
+    if (activeRedirect?.returnTo) {
+      const profId =
+        activeRedirect.professionalId ||
+        extractProfessionalIdFromPath(activeRedirect.returnTo);
+      if (profId) {
+        navigateToProfessionalProfile(profId, {
+          autoOpenBooking: activeRedirect.action === 'book',
+          date: activeRedirect.date,
+          time: activeRedirect.time,
+        });
+        return;
+      }
+
+      const fallbackTab = resolveTabFromPathname(activeRedirect.returnTo, loggedUser);
+      handleNavigateTab(fallbackTab, loggedUser);
+      return;
+    }
+
+    const targetIsProf = isProfessionalRole(loggedUser.role);
+    handleNavigateTab(getDefaultDashboardTab(targetIsProf), loggedUser);
+  };
+
   const handleOpenLogin = () => {
     setInitialAuthMode('login');
     setInitialAuthRole('patient');
@@ -273,34 +439,49 @@ const MainApp: React.FC = () => {
     setAuthModalOpen(true);
   };
 
-  // Enforce route guards & redirect logged-in users from '/' or 'home' to their dashboard panel
+  // Enforce route guards & redirect logged-in users from '/' or '/login' cleanly
   React.useEffect(() => {
+    if (user && activeTab === 'login') {
+      const pending = pendingAuthRedirect || readAuthRedirectFromLocationOrStorage();
+      if (pending?.returnTo) {
+        handleAuthSuccessReturn(user);
+        return;
+      }
+    }
+
     const resolvedTab = resolveTabForAuthState(activeTab, user);
     if (resolvedTab !== activeTab) {
       setActiveTab(resolvedTab);
     }
-    const targetPath = getPathForTab(resolvedTab, user);
+    const targetPath = getPathForTab(resolvedTab, user, publicProfileId);
     if (window.location.pathname !== targetPath) {
+      const keepSearch = resolvedTab === 'login' ? window.location.search : '';
       window.history.replaceState(
-        { tab: resolvedTab },
+        { tab: resolvedTab, professionalId: publicProfileId },
         '',
-        `${targetPath}${window.location.search}${window.location.hash}`
+        `${targetPath}${keepSearch}${window.location.hash}`
       );
     }
-  }, [user, activeTab]);
+  }, [user, activeTab, publicProfileId]);
 
   // Sync browser Back/Forward navigation
   React.useEffect(() => {
     const handlePopState = () => {
+      const nextProfId = extractProfessionalIdFromPath(window.location.pathname);
+      setPublicProfileId(nextProfId);
+      if (window.location.pathname.toLowerCase().startsWith('/login')) {
+        setPendingAuthRedirect(readAuthRedirectFromLocationOrStorage());
+      }
       const nextTab = resolveTabFromPathname(window.location.pathname, user);
       setActiveTab(nextTab);
       setNavNonce(n => n + 1);
-      const targetPath = getPathForTab(nextTab, user);
+      const targetPath = getPathForTab(nextTab, user, nextProfId);
       if (window.location.pathname !== targetPath) {
+        const keepSearch = nextTab === 'login' ? window.location.search : '';
         window.history.replaceState(
-          { tab: nextTab },
+          { tab: nextTab, professionalId: nextProfId },
           '',
-          `${targetPath}${window.location.search}${window.location.hash}`
+          `${targetPath}${keepSearch}${window.location.hash}`
         );
       }
     };
@@ -317,12 +498,12 @@ const MainApp: React.FC = () => {
     }
     const effectiveUser = overrideUser !== undefined ? overrideUser : user;
     const resolvedTab = resolveTabForAuthState(tab, effectiveUser);
-    const targetPath = getPathForTab(resolvedTab, effectiveUser);
-    if (window.location.pathname !== targetPath) {
+    const targetPath = getPathForTab(resolvedTab, effectiveUser, publicProfileId);
+    if (window.location.pathname !== targetPath || window.location.search) {
       window.history.pushState(
-        { tab: resolvedTab },
+        { tab: resolvedTab, professionalId: publicProfileId },
         '',
-        `${targetPath}${window.location.search}${window.location.hash}`
+        `${targetPath}${window.location.hash}`
       );
     }
     setActiveTab(resolvedTab);
@@ -330,12 +511,7 @@ const MainApp: React.FC = () => {
   };
 
   const handleSelectProfessionalFromSearch = (professional: User) => {
-    if (user && isProf) {
-      setPreviewProfessional(professional);
-      return;
-    }
-    handleNavigateTab('catalog');
-    setExternalCatalogSearch({ query: professional.name, nonce: Date.now() });
+    navigateToProfessionalProfile(professional.id);
   };
 
   const handleArticleAction = (targetTab: string) => {
@@ -386,11 +562,71 @@ const MainApp: React.FC = () => {
         onOpenRegister={handleOpenRegister}
         onSelectArticle={article => setSelectedArticle(article)}
         onSelectProfessional={handleSelectProfessionalFromSearch}
+        onViewPublicProfile={
+          user && isProf ? () => navigateToProfessionalProfile(user.id) : undefined
+        }
       />
 
       {/* Main View Router */}
       <main className="flex-1">
-        {activeTab === 'contact' ? (
+        {activeTab === 'login' && !user ? (
+          <LoginPage
+            redirectContext={pendingAuthRedirect}
+            initialMode={loginPageMode}
+            initialRole={loginPageRole}
+            onLoginSuccess={loggedUser => handleAuthSuccessReturn(loggedUser)}
+            onPatientRegistered={() => setPatientMatchingModalOpen(true)}
+            onCancel={() => {
+              const returnTo = pendingAuthRedirect?.returnTo;
+              savePendingRedirect(null);
+              if (returnTo) {
+                const backProfId = extractProfessionalIdFromPath(returnTo);
+                if (backProfId) {
+                  navigateToProfessionalProfile(backProfId);
+                  return;
+                }
+              }
+              handleNavigateTab('home');
+            }}
+          />
+        ) : activeTab === 'public-profile' && publicProfileId ? (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
+            <PublicProfessionalProfile
+              professionalId={publicProfileId}
+              currentUser={user}
+              autoOpenBooking={autoOpenProfileBooking}
+              preselectedSlot={preselectedProfileSlot}
+              onConsumeAutoOpenBooking={() => setAutoOpenProfileBooking(false)}
+              onBackToCatalog={() => handleNavigateTab('catalog')}
+              onRequireLogin={(action, slot) => {
+                const profObj = storage.getUserById(publicProfileId);
+                navigateToLogin(
+                  {
+                    returnTo: `/profissional/${encodeURIComponent(publicProfileId)}`,
+                    action,
+                    professionalId: publicProfileId,
+                    professionalName: profObj?.name,
+                    professionalAvatar: profObj?.avatar,
+                    date: slot?.date,
+                    time: slot?.time,
+                  },
+                  'login',
+                  'patient'
+                );
+              }}
+              onEditOwnProfile={
+                user && user.id === publicProfileId
+                  ? () => handleNavigateTab('profile')
+                  : undefined
+              }
+              onBookingCompleted={() => {
+                if (user && !isProf) {
+                  handleNavigateTab('appointments');
+                }
+              }}
+            />
+          </div>
+        ) : activeTab === 'contact' ? (
           <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
             <ContactUs
               isStandalonePage={true}
@@ -402,12 +638,14 @@ const MainApp: React.FC = () => {
             <UserProfileView
               initialTab={activeTab === 'clinic-unit' ? 'clinicUnit' : undefined}
               onBack={() => handleNavigateTab(getDefaultDashboardTab(isProf))}
+              onViewPublicProfile={profId => navigateToProfessionalProfile(profId)}
             />
           </div>
         ) : user ? (
           isProf ? (
             <PsychologistDashboard
               onJoinRoom={apt => setActiveRoomAppointment(apt)}
+              onViewPublicProfile={() => navigateToProfessionalProfile(user.id)}
               activeSubTab={activeTab === 'home' ? 'agenda' : activeTab}
               navNonce={navNonce}
             />
@@ -415,9 +653,9 @@ const MainApp: React.FC = () => {
             <PatientDashboard
               onJoinRoom={apt => setActiveRoomAppointment(apt)}
               onOpenAuth={handleOpenLogin}
+              onViewProfessionalProfile={prof => navigateToProfessionalProfile(prof.id)}
               activeSubTab={activeTab === 'home' ? 'catalog' : activeTab}
               navNonce={navNonce}
-              externalSearch={externalCatalogSearch}
             />
           )
         ) : (
@@ -426,9 +664,22 @@ const MainApp: React.FC = () => {
               <PatientDashboard
                 onJoinRoom={apt => setActiveRoomAppointment(apt)}
                 onOpenAuth={handleOpenLogin}
+                onViewProfessionalProfile={prof => navigateToProfessionalProfile(prof.id)}
+                onRequireAuthForBooking={prof =>
+                  navigateToLogin(
+                    {
+                      returnTo: `/profissional/${encodeURIComponent(prof.id)}`,
+                      action: 'book',
+                      professionalId: prof.id,
+                      professionalName: prof.name,
+                      professionalAvatar: prof.avatar,
+                    },
+                    'login',
+                    'patient'
+                  )
+                }
                 activeSubTab="catalog"
                 navNonce={navNonce}
-                externalSearch={externalCatalogSearch}
               />
             ) : (
               <LandingHero
@@ -519,10 +770,18 @@ const MainApp: React.FC = () => {
           setPatientMatchingModalOpen(true);
         }}
         onAuthSuccess={(loggedUser) => {
-          const targetIsProf = loggedUser
-            ? isProfessionalRole(loggedUser.role)
+          const effectiveUser = loggedUser ?? user;
+          if (pendingAuthRedirect?.returnTo && effectiveUser) {
+            handleAuthSuccessReturn(effectiveUser);
+            return;
+          }
+          if (activeTab === 'public-profile' && publicProfileId) {
+            return;
+          }
+          const targetIsProf = effectiveUser
+            ? isProfessionalRole(effectiveUser.role)
             : initialAuthRole !== 'patient';
-          handleNavigateTab(getDefaultDashboardTab(targetIsProf), loggedUser ?? user);
+          handleNavigateTab(getDefaultDashboardTab(targetIsProf), effectiveUser);
         }}
       />
 
@@ -568,15 +827,6 @@ const MainApp: React.FC = () => {
         onClose={() => setSelectedArticle(null)}
         onNavigateAction={handleArticleAction}
       />
-
-      {/* Professional Preview Modal (when a logged-in professional selects a colleague in Global Search) */}
-      {previewProfessional && (
-        <ProfessionalPreviewModal
-          isOpen={!!previewProfessional}
-          onClose={() => setPreviewProfessional(null)}
-          professional={previewProfessional}
-        />
-      )}
     </div>
   );
 };

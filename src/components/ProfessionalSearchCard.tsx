@@ -17,6 +17,7 @@ interface ProfessionalSearchCardProps {
   professional: User;
   patientUser?: User | null;
   onBook?: (professional: User) => void;
+  onViewProfile?: (professional: User) => void;
   isPreview?: boolean;
   onPreviewBookingClick?: () => void;
 }
@@ -72,6 +73,7 @@ export const ProfessionalSearchCard: React.FC<ProfessionalSearchCardProps> = ({
   professional,
   patientUser,
   onBook,
+  onViewProfile,
   isPreview = false,
   onPreviewBookingClick,
 }) => {
@@ -107,18 +109,36 @@ export const ProfessionalSearchCard: React.FC<ProfessionalSearchCardProps> = ({
               src={professional.avatar}
               alt={professional.name}
               referrerPolicy="no-referrer"
-              className="w-16 h-16 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+              onClick={() => !isPreview && onViewProfile?.(professional)}
+              className={`w-16 h-16 rounded-2xl object-cover border border-slate-200 dark:border-slate-700 shrink-0 ${
+                !isPreview && onViewProfile ? 'cursor-pointer hover:opacity-90 transition-opacity' : ''
+              }`}
             />
           ) : (
-            <div className="w-16 h-16 rounded-2xl bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 font-bold flex items-center justify-center text-xl shrink-0">
+            <div
+              onClick={() => !isPreview && onViewProfile?.(professional)}
+              className={`w-16 h-16 rounded-2xl bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 font-bold flex items-center justify-center text-xl shrink-0 ${
+                !isPreview && onViewProfile ? 'cursor-pointer hover:opacity-90 transition-opacity' : ''
+              }`}
+            >
               {professional.name.charAt(0)}
             </div>
           )}
           <div className="space-y-1">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white leading-tight">
-                {professional.name}
-              </h3>
+              {!isPreview && onViewProfile ? (
+                <button
+                  type="button"
+                  onClick={() => onViewProfile(professional)}
+                  className="text-left text-base font-bold text-slate-900 dark:text-white hover:text-sky-700 dark:hover:text-sky-400 leading-tight transition-colors cursor-pointer"
+                >
+                  {professional.name}
+                </button>
+              ) : (
+                <h3 className="text-base font-bold text-slate-900 dark:text-white leading-tight">
+                  {professional.name}
+                </h3>
+              )}
             </div>
 
             {/* Professional Type Badge, Availability Status & Matching Score */}
@@ -246,8 +266,8 @@ export const ProfessionalSearchCard: React.FC<ProfessionalSearchCardProps> = ({
         )}
       </div>
 
-      {/* Card Footer: Price & Booking Action */}
-      <div className="p-4 bg-slate-50/70 dark:bg-slate-800/60 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
+      {/* Card Footer: Price, Public Profile Link & Booking Action */}
+      <div className="p-4 bg-slate-50/70 dark:bg-slate-800/60 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap">
         <div>
           <span className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-semibold block">
             Sessão de 50 min
@@ -257,38 +277,50 @@ export const ProfessionalSearchCard: React.FC<ProfessionalSearchCardProps> = ({
           </span>
         </div>
 
-        <button
-          type="button"
-          disabled={!isAccepting}
-          onClick={() => {
-            if (!isAccepting) return;
-            if (isPreview) {
-              onPreviewBookingClick?.();
-              return;
+        <div className="flex items-center gap-2">
+          {!isPreview && onViewProfile && (
+            <button
+              type="button"
+              onClick={() => onViewProfile(professional)}
+              className="px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors cursor-pointer"
+            >
+              Ver Perfil
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={!isAccepting}
+            onClick={() => {
+              if (!isAccepting) return;
+              if (isPreview) {
+                onPreviewBookingClick?.();
+                return;
+              }
+              onBook?.(professional);
+            }}
+            title={
+              !isAccepting
+                ? 'Este profissional está temporariamente indisponível para novos pacientes'
+                : isPreview
+                ? 'Botão ilustrativo de agendamento exibido ao paciente'
+                : undefined
             }
-            onBook?.(professional);
-          }}
-          title={
-            !isAccepting
-              ? 'Este profissional está temporariamente indisponível para novos pacientes'
-              : isPreview
-              ? 'Botão ilustrativo de agendamento exibido ao paciente'
-              : undefined
-          }
-          className={`px-4 py-2 text-xs font-semibold rounded-lg shadow-xs transition-colors ${
-            !isAccepting
-              ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed shadow-none'
+            className={`px-4 py-2 text-xs font-semibold rounded-lg shadow-xs transition-colors cursor-pointer ${
+              !isAccepting
+                ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed shadow-none'
+                : pType === 'pastor'
+                ? 'text-white bg-amber-700 hover:bg-amber-800 dark:bg-amber-600 dark:hover:bg-amber-500'
+                : 'text-white bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500'
+            }`}
+          >
+            {!isAccepting
+              ? 'Indisponível'
               : pType === 'pastor'
-              ? 'text-white bg-amber-700 hover:bg-amber-800 dark:bg-amber-600 dark:hover:bg-amber-500'
-              : 'text-white bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500'
-          }`}
-        >
-          {!isAccepting
-            ? 'Agenda Indisponível'
-            : pType === 'pastor'
-            ? 'Agendar Aconselhamento'
-            : 'Agendar Consulta'}
-        </button>
+              ? 'Agendar'
+              : 'Agendar Consulta'}
+          </button>
+        </div>
       </div>
     </div>
   );
