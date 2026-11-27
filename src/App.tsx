@@ -1,29 +1,46 @@
-import React, { useState } from 'react';
+import React, { useState, Suspense, lazy } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { Navbar } from './components/Navbar';
 import { AuthModal } from './components/AuthModal';
-import { PsychologistDashboard } from './components/PsychologistDashboard';
-import { PatientDashboard } from './components/PatientDashboard';
 import { LandingHero } from './components/LandingHero';
-import { VirtualRoom } from './components/VirtualRoom';
 import { PatientMatchingModal } from './components/PatientMatchingModal';
 import { Appointment, isProfessionalRole, UserRole, User } from './types';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, MailCheck, AlertCircle, RefreshCw } from 'lucide-react';
 import { clinicalFormStorage } from './services/clinicalFormStorage';
 import { ClinicalForm, FormDispatch } from './types/clinicalForm';
 import { FormFillModal } from './components/clinicalForms/FormFillModal';
 import { ContactUs } from './components/ContactUs';
 import { BrandLogo } from './components/BrandLogo';
-import { UserProfileView } from './components/UserProfileView';
 import { clinicUnitStorage } from './services/clinicUnitStorage';
 import { ClinicUnit } from './types/clinicUnit';
 import { PublicClinicModal } from './components/clinicUnit/PublicClinicModal';
 import { ArticleModal } from './components/ArticleModal';
 import { KNOWLEDGE_ARTICLES, KnowledgeArticle } from './data/knowledgeArticles';
-import { PublicProfessionalProfile } from './components/PublicProfessionalProfile';
-import { LoginPage, AuthRedirectContext } from './components/LoginPage';
+import type { AuthRedirectContext } from './components/LoginPage';
 import { storage } from './services/storage';
+
+const PsychologistDashboard = lazy(() =>
+  import('./components/PsychologistDashboard').then(m => ({ default: m.PsychologistDashboard }))
+);
+const PatientDashboard = lazy(() =>
+  import('./components/PatientDashboard').then(m => ({ default: m.PatientDashboard }))
+);
+const VirtualRoom = lazy(() =>
+  import('./components/VirtualRoom').then(m => ({ default: m.VirtualRoom }))
+);
+const UserProfileView = lazy(() =>
+  import('./components/UserProfileView').then(m => ({ default: m.UserProfileView }))
+);
+const PublicProfessionalProfile = lazy(() =>
+  import('./components/PublicProfessionalProfile').then(m => ({ default: m.PublicProfessionalProfile }))
+);
+const LoginPage = lazy(() =>
+  import('./components/LoginPage').then(m => ({ default: m.LoginPage }))
+);
+const AdminVerificationPanel = lazy(() =>
+  import('./components/AdminVerificationPanel').then(m => ({ default: m.AdminVerificationPanel }))
+);
 
 const PENDING_REDIRECT_STORAGE_KEY = 'psiconnect_pending_redirect';
 
@@ -102,9 +119,16 @@ const readAuthRedirectFromLocationOrStorage = (): AuthRedirectContext | null => 
 
 const getDefaultDashboardTab = (isProf: boolean): string => (isProf ? 'agenda' : 'catalog');
 
-const resolveTabForAuthState = (tab: string, currentUser: User | null): string => {
+const resolveTabForAuthState = (
+  tab: string,
+  currentUser: User | null,
+  adminFlag = false
+): string => {
   if (currentUser) {
     const prof = isProfessionalRole(currentUser.role);
+    if (tab === 'admin') {
+      return adminFlag ? 'admin' : getDefaultDashboardTab(prof);
+    }
     if (tab === 'home' || tab === 'login') {
       return getDefaultDashboardTab(prof);
     }
@@ -120,9 +144,13 @@ const resolveTabForAuthState = (tab: string, currentUser: User | null): string =
   return PUBLIC_TABS.has(tab) ? tab : 'home';
 };
 
-const resolveTabFromPathname = (pathname: string, currentUser: User | null): string => {
+const resolveTabFromPathname = (
+  pathname: string,
+  currentUser: User | null,
+  adminFlag = false
+): string => {
   if (extractProfessionalIdFromPath(pathname)) {
-    return resolveTabForAuthState('public-profile', currentUser);
+    return resolveTabForAuthState('public-profile', currentUser, adminFlag);
   }
 
   const clean = pathname.replace(/\/+$/, '').toLowerCase() || '/';
@@ -138,6 +166,10 @@ const resolveTabFromPathname = (pathname: string, currentUser: User | null): str
     case '/cadastro':
     case '/register':
       mapped = 'login';
+      break;
+    case '/admin':
+    case '/admin-verificacao':
+      mapped = 'admin';
       break;
     case '/painel':
     case '/dashboard':
@@ -205,7 +237,7 @@ const resolveTabFromPathname = (pathname: string, currentUser: User | null): str
       break;
   }
 
-  return resolveTabForAuthState(mapped, currentUser);
+  return resolveTabForAuthState(mapped, currentUser, adminFlag);
 };
 
 const getPathForTab = (
@@ -220,6 +252,9 @@ const getPathForTab = (
   }
   if (tab === 'login') {
     return '/login';
+  }
+  if (tab === 'admin') {
+    return '/admin-verificacao';
   }
 
   if (currentUser) {
@@ -266,8 +301,10 @@ const getPathForTab = (
 };
 
 const MainApp: React.FC = () => {
-  const { user, role } = useAuth();
+  const { user, role, isAdmin, emailVerified, resendVerificationEmail, refreshEmailVerification } = useAuth();
   const isProf = isProfessionalRole(role);
+  const [verifyBannerMsg, setVerifyBannerMsg] = useState<string | null>(null);
+  const [verifyBannerLoading, setVerifyBannerLoading] = useState(false);
 
   // Tab state: redirects to dashboard panel when logged in, or 'home' when logged out
   const [publicProfileId, setPublicProfileId] = useState<string | null>(() =>
@@ -288,7 +325,7 @@ const MainApp: React.FC = () => {
   const [loginPageRole, setLoginPageRole] = useState<UserRole>('patient');
 
   const [activeTab, setActiveTab] = useState<string>(() =>
-    resolveTabFromPathname(window.location.pathname, user)
+    resolveTabFromPathname(window.location.pathname, user, isAdmin)
   );
   const [navNonce, setNavNonce] = useState<number>(0);
   const [selectedArticle, setSelectedArticle] = useState<KnowledgeArticle | null>(null);
@@ -306,34 +343,35 @@ const MainApp: React.FC = () => {
   } | null>(null);
 
   React.useEffect(() => {
-    const handleHash = () => {
+    let cancelled = false;
+    const handleHash = async () => {
       const hash = window.location.hash;
       if (hash.startsWith('#form-')) {
         const token = hash.replace('#form-', '');
-        const disp = clinicalFormStorage.getDispatchByToken(token);
-        if (disp) {
-          const form = clinicalFormStorage.getPublishedFormForPatient(disp.formId);
-          if (form) {
-            setSharedFormToFill({ form, dispatch: disp });
-          }
+        const resolved = await clinicalFormStorage.fetchDispatchByTokenAsync(token);
+        if (!cancelled && resolved?.form) {
+          setSharedFormToFill({ form: resolved.form, dispatch: resolved.dispatch });
         }
       } else if (hash.startsWith('#checkin-')) {
         const unitId = hash.replace('#checkin-', '');
-        const unit = clinicUnitStorage.getClinicUnitById(unitId);
-        if (unit) {
+        const unit = await clinicUnitStorage.fetchClinicUnitByIdFromFirestore(unitId);
+        if (!cancelled && unit) {
           setPublicClinicModal({ unit, mode: 'checkin' });
         }
       } else if (hash.startsWith('#clinica-')) {
         const unitId = hash.replace('#clinica-', '');
-        const unit = clinicUnitStorage.getClinicUnitById(unitId);
-        if (unit) {
+        const unit = await clinicUnitStorage.fetchClinicUnitByIdFromFirestore(unitId);
+        if (!cancelled && unit) {
           setPublicClinicModal({ unit, mode: 'profile' });
         }
       }
     };
     handleHash();
     window.addEventListener('hashchange', handleHash);
-    return () => window.removeEventListener('hashchange', handleHash);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('hashchange', handleHash);
+    };
   }, []);
 
   // Modal Auth state
@@ -418,7 +456,7 @@ const MainApp: React.FC = () => {
         return;
       }
 
-      const fallbackTab = resolveTabFromPathname(activeRedirect.returnTo, loggedUser);
+      const fallbackTab = resolveTabFromPathname(activeRedirect.returnTo, loggedUser, isAdmin);
       handleNavigateTab(fallbackTab, loggedUser);
       return;
     }
@@ -449,7 +487,7 @@ const MainApp: React.FC = () => {
       }
     }
 
-    const resolvedTab = resolveTabForAuthState(activeTab, user);
+    const resolvedTab = resolveTabForAuthState(activeTab, user, isAdmin);
     if (resolvedTab !== activeTab) {
       setActiveTab(resolvedTab);
     }
@@ -462,7 +500,7 @@ const MainApp: React.FC = () => {
         `${targetPath}${keepSearch}${window.location.hash}`
       );
     }
-  }, [user, activeTab, publicProfileId]);
+  }, [user, activeTab, publicProfileId, isAdmin]);
 
   // Sync browser Back/Forward navigation
   React.useEffect(() => {
@@ -472,7 +510,7 @@ const MainApp: React.FC = () => {
       if (window.location.pathname.toLowerCase().startsWith('/login')) {
         setPendingAuthRedirect(readAuthRedirectFromLocationOrStorage());
       }
-      const nextTab = resolveTabFromPathname(window.location.pathname, user);
+      const nextTab = resolveTabFromPathname(window.location.pathname, user, isAdmin);
       setActiveTab(nextTab);
       setNavNonce(n => n + 1);
       const targetPath = getPathForTab(nextTab, user, nextProfId);
@@ -487,7 +525,7 @@ const MainApp: React.FC = () => {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [user]);
+  }, [user, isAdmin]);
 
   const handleNavigateTab = (tab: string, overrideUser?: User | null) => {
     if (tab === 'ethics') {
@@ -497,7 +535,7 @@ const MainApp: React.FC = () => {
       return;
     }
     const effectiveUser = overrideUser !== undefined ? overrideUser : user;
-    const resolvedTab = resolveTabForAuthState(tab, effectiveUser);
+    const resolvedTab = resolveTabForAuthState(tab, effectiveUser, isAdmin);
     const targetPath = getPathForTab(resolvedTab, effectiveUser, publicProfileId);
     if (window.location.pathname !== targetPath || window.location.search) {
       window.history.pushState(
@@ -545,10 +583,12 @@ const MainApp: React.FC = () => {
   // If in an active video consultation
   if (activeRoomAppointment) {
     return (
-      <VirtualRoom
-        appointment={activeRoomAppointment}
-        onLeave={() => setActiveRoomAppointment(null)}
-      />
+      <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-xs text-slate-500">Conectando à sala segura...</div>}>
+        <VirtualRoom
+          appointment={activeRoomAppointment}
+          onLeave={() => setActiveRoomAppointment(null)}
+        />
+      </Suspense>
     );
   }
 
@@ -569,128 +609,178 @@ const MainApp: React.FC = () => {
 
       {/* Main View Router */}
       <main className="flex-1">
-        {activeTab === 'login' && !user ? (
-          <LoginPage
-            redirectContext={pendingAuthRedirect}
-            initialMode={loginPageMode}
-            initialRole={loginPageRole}
-            onLoginSuccess={loggedUser => handleAuthSuccessReturn(loggedUser)}
-            onPatientRegistered={() => setPatientMatchingModalOpen(true)}
-            onCancel={() => {
-              const returnTo = pendingAuthRedirect?.returnTo;
-              savePendingRedirect(null);
-              if (returnTo) {
-                const backProfId = extractProfessionalIdFromPath(returnTo);
-                if (backProfId) {
-                  navigateToProfessionalProfile(backProfId);
-                  return;
+        {user && !emailVerified && (
+          <div className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+            <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>
+                  Verifique seu endereço de e-mail (<strong>{user.email}</strong>) para liberar agendamentos, prontuários e formulários clínicos.
+                  {verifyBannerMsg && <span className="ml-2 font-semibold text-emerald-700 dark:text-emerald-300">{verifyBannerMsg}</span>}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={verifyBannerLoading}
+                  onClick={async () => {
+                    setVerifyBannerLoading(true);
+                    const res = await resendVerificationEmail();
+                    setVerifyBannerMsg(res.success ? 'E-mail reenviado!' : res.error || 'Erro ao reenviar.');
+                    setVerifyBannerLoading(false);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold disabled:opacity-50"
+                >
+                  <MailCheck className="w-3.5 h-3.5" />
+                  <span>Reenviar Verificação</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={verifyBannerLoading}
+                  onClick={async () => {
+                    setVerifyBannerLoading(true);
+                    const ok = await refreshEmailVerification();
+                    setVerifyBannerMsg(ok ? 'E-mail verificado com sucesso!' : 'Ainda pendente. Clique no link enviado.');
+                    setVerifyBannerLoading(false);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 font-semibold"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Já Verifiquei</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        <Suspense fallback={<div className="min-h-[45vh] flex items-center justify-center text-xs text-slate-500">Carregando módulo...</div>}>
+          {activeTab === 'login' && !user ? (
+            <LoginPage
+              redirectContext={pendingAuthRedirect}
+              initialMode={loginPageMode}
+              initialRole={loginPageRole}
+              onLoginSuccess={loggedUser => handleAuthSuccessReturn(loggedUser)}
+              onPatientRegistered={() => setPatientMatchingModalOpen(true)}
+              onCancel={() => {
+                const returnTo = pendingAuthRedirect?.returnTo;
+                savePendingRedirect(null);
+                if (returnTo) {
+                  const backProfId = extractProfessionalIdFromPath(returnTo);
+                  if (backProfId) {
+                    navigateToProfessionalProfile(backProfId);
+                    return;
+                  }
                 }
-              }
-              handleNavigateTab('home');
-            }}
-          />
-        ) : activeTab === 'public-profile' && publicProfileId ? (
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
-            <PublicProfessionalProfile
-              professionalId={publicProfileId}
-              currentUser={user}
-              autoOpenBooking={autoOpenProfileBooking}
-              preselectedSlot={preselectedProfileSlot}
-              onConsumeAutoOpenBooking={() => setAutoOpenProfileBooking(false)}
-              onBackToCatalog={() => handleNavigateTab('catalog')}
-              onRequireLogin={(action, slot) => {
-                const profObj = storage.getUserById(publicProfileId);
-                navigateToLogin(
-                  {
-                    returnTo: `/profissional/${encodeURIComponent(publicProfileId)}`,
-                    action,
-                    professionalId: publicProfileId,
-                    professionalName: profObj?.name,
-                    professionalAvatar: profObj?.avatar,
-                    date: slot?.date,
-                    time: slot?.time,
-                  },
-                  'login',
-                  'patient'
-                );
-              }}
-              onEditOwnProfile={
-                user && user.id === publicProfileId
-                  ? () => handleNavigateTab('profile')
-                  : undefined
-              }
-              onBookingCompleted={() => {
-                if (user && !isProf) {
-                  handleNavigateTab('appointments');
-                }
+                handleNavigateTab('home');
               }}
             />
-          </div>
-        ) : activeTab === 'contact' ? (
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
-            <ContactUs
-              isStandalonePage={true}
-              onNavigateHome={() => handleNavigateTab(user ? getDefaultDashboardTab(isProf) : 'home')}
-            />
-          </div>
-        ) : (activeTab === 'profile' || activeTab === 'clinic-unit') && user ? (
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
-            <UserProfileView
-              initialTab={activeTab === 'clinic-unit' ? 'clinicUnit' : undefined}
+          ) : activeTab === 'admin' && user && isAdmin ? (
+            <AdminVerificationPanel
               onBack={() => handleNavigateTab(getDefaultDashboardTab(isProf))}
-              onViewPublicProfile={profId => navigateToProfessionalProfile(profId)}
             />
-          </div>
-        ) : user ? (
-          isProf ? (
-            <PsychologistDashboard
-              onJoinRoom={apt => setActiveRoomAppointment(apt)}
-              onViewPublicProfile={() => navigateToProfessionalProfile(user.id)}
-              activeSubTab={activeTab === 'home' ? 'agenda' : activeTab}
-              navNonce={navNonce}
-            />
-          ) : (
-            <PatientDashboard
-              onJoinRoom={apt => setActiveRoomAppointment(apt)}
-              onOpenAuth={handleOpenLogin}
-              onViewProfessionalProfile={prof => navigateToProfessionalProfile(prof.id)}
-              activeSubTab={activeTab === 'home' ? 'catalog' : activeTab}
-              navNonce={navNonce}
-            />
-          )
-        ) : (
-          <>
-            {activeTab === 'catalog' ? (
+          ) : activeTab === 'public-profile' && publicProfileId ? (
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
+              <PublicProfessionalProfile
+                professionalId={publicProfileId}
+                currentUser={user}
+                autoOpenBooking={autoOpenProfileBooking}
+                preselectedSlot={preselectedProfileSlot}
+                onConsumeAutoOpenBooking={() => setAutoOpenProfileBooking(false)}
+                onBackToCatalog={() => handleNavigateTab('catalog')}
+                onRequireLogin={(action, slot) => {
+                  const profObj = storage.getUserById(publicProfileId);
+                  navigateToLogin(
+                    {
+                      returnTo: `/profissional/${encodeURIComponent(publicProfileId)}`,
+                      action,
+                      professionalId: publicProfileId,
+                      professionalName: profObj?.name,
+                      professionalAvatar: profObj?.avatar,
+                      date: slot?.date,
+                      time: slot?.time,
+                    },
+                    'login',
+                    'patient'
+                  );
+                }}
+                onEditOwnProfile={
+                  user && user.id === publicProfileId
+                    ? () => handleNavigateTab('profile')
+                    : undefined
+                }
+                onBookingCompleted={() => {
+                  if (user && !isProf) {
+                    handleNavigateTab('appointments');
+                  }
+                }}
+              />
+            </div>
+          ) : activeTab === 'contact' ? (
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
+              <ContactUs
+                isStandalonePage={true}
+                onNavigateHome={() => handleNavigateTab(user ? getDefaultDashboardTab(isProf) : 'home')}
+              />
+            </div>
+          ) : (activeTab === 'profile' || activeTab === 'clinic-unit') && user ? (
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
+              <UserProfileView
+                initialTab={activeTab === 'clinic-unit' ? 'clinicUnit' : undefined}
+                onBack={() => handleNavigateTab(getDefaultDashboardTab(isProf))}
+                onViewPublicProfile={profId => navigateToProfessionalProfile(profId)}
+              />
+            </div>
+          ) : user ? (
+            isProf ? (
+              <PsychologistDashboard
+                onJoinRoom={apt => setActiveRoomAppointment(apt)}
+                onViewPublicProfile={() => navigateToProfessionalProfile(user.id)}
+                activeSubTab={activeTab === 'home' ? 'agenda' : activeTab}
+                navNonce={navNonce}
+              />
+            ) : (
               <PatientDashboard
                 onJoinRoom={apt => setActiveRoomAppointment(apt)}
                 onOpenAuth={handleOpenLogin}
                 onViewProfessionalProfile={prof => navigateToProfessionalProfile(prof.id)}
-                onRequireAuthForBooking={prof =>
-                  navigateToLogin(
-                    {
-                      returnTo: `/profissional/${encodeURIComponent(prof.id)}`,
-                      action: 'book',
-                      professionalId: prof.id,
-                      professionalName: prof.name,
-                      professionalAvatar: prof.avatar,
-                    },
-                    'login',
-                    'patient'
-                  )
-                }
-                activeSubTab="catalog"
+                activeSubTab={activeTab === 'home' ? 'catalog' : activeTab}
                 navNonce={navNonce}
               />
-            ) : (
-              <LandingHero
-                onFindPsychologist={() => handleNavigateTab('catalog')}
-                onRegisterPsychologist={() => handleOpenRegister('psychologist')}
-                onRegisterPatient={() => handleOpenRegister('patient')}
-                onOpenLogin={handleOpenLogin}
-              />
-            )}
-          </>
-        )}
+            )
+          ) : (
+            <>
+              {activeTab === 'catalog' ? (
+                <PatientDashboard
+                  onJoinRoom={apt => setActiveRoomAppointment(apt)}
+                  onOpenAuth={handleOpenLogin}
+                  onViewProfessionalProfile={prof => navigateToProfessionalProfile(prof.id)}
+                  onRequireAuthForBooking={prof =>
+                    navigateToLogin(
+                      {
+                        returnTo: `/profissional/${encodeURIComponent(prof.id)}`,
+                        action: 'book',
+                        professionalId: prof.id,
+                        professionalName: prof.name,
+                        professionalAvatar: prof.avatar,
+                      },
+                      'login',
+                      'patient'
+                    )
+                  }
+                  activeSubTab="catalog"
+                  navNonce={navNonce}
+                />
+              ) : (
+                <LandingHero
+                  onFindPsychologist={() => handleNavigateTab('catalog')}
+                  onRegisterPsychologist={() => handleOpenRegister('psychologist')}
+                  onRegisterPatient={() => handleOpenRegister('patient')}
+                  onOpenLogin={handleOpenLogin}
+                />
+              )}
+            </>
+          )}
+        </Suspense>
       </main>
 
       {/* Footer */}

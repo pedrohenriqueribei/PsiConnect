@@ -7,6 +7,7 @@ import {
   moodTrackerStorage,
 } from '../../services/moodTrackerStorage';
 import { MoodIcon } from './MoodIcons';
+import { getLocalDateYYYYMMDD } from '../../utils/dateUtils';
 import {
   X,
   Check,
@@ -38,7 +39,7 @@ export const MoodLogModal: React.FC<MoodLogModalProps> = ({
   existingEntry,
   onSaved,
 }) => {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalDateYYYYMMDD();
   const [selectedDate, setSelectedDate] = useState<string>(initialDate || todayStr);
   const [selectedMood, setSelectedMood] = useState<MoodLevel>(initialMood || 4);
   const [selectedEnergy, setSelectedEnergy] = useState<EnergyLevel>('moderate');

@@ -1,38 +1,114 @@
 {
   "entities": {
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Explicit administrator membership document granting verification authority",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
     "User": {
       "title": "User",
-      "description": "User profile for professionals (psychologists, therapists, psychoanalysts, pastors) and patients on Psiconnect",
+      "description": "Private user account profile for patients and professionals (never contains password hashes)",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
-        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
         "role": { "type": "string", "enum": ["patient", "psychologist", "therapist", "psychoanalyst", "pastor", "professional"] },
+        "isAdmin": { "type": "boolean" },
+        "emailVerified": { "type": "boolean" },
+        "verificationStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "requestedRole": { "type": "string", "enum": ["psychologist", "therapist", "psychoanalyst", "pastor", "professional"] },
+        "verifiedAt": { "type": "string" },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "verificationRejectionReason": { "type": "string", "maxLength": 500 },
         "professionalType": { "type": "string", "enum": ["psychologist", "therapist", "psychoanalyst", "pastor"] },
         "careCategory": { "type": "string", "enum": ["therapy", "biblical"] },
         "phone": { "type": "string", "maxLength": 30 },
         "crp": { "type": "string", "maxLength": 50 },
         "registrationNumber": { "type": "string", "maxLength": 50 },
         "ministryOrChurch": { "type": "string", "maxLength": 100 },
-        "bio": { "type": "string", "maxLength": 1000 },
+        "bio": { "type": "string", "maxLength": 2000 },
         "hourlyRate": { "type": "number" },
         "sessionDuration": { "type": "number" },
-        "avatar": { "type": "string", "maxLength": 500 },
+        "approaches": { "type": "array" },
+        "formations": { "type": "array" },
+        "specializations": { "type": "array" },
+        "clinicalTags": { "type": "array" },
+        "isAcceptingNewPatients": { "type": "boolean" },
+        "avatar": { "type": "string", "maxLength": 1000 },
         "city": { "type": "string", "maxLength": 100 },
         "state": { "type": "string", "maxLength": 10 },
         "defaultMeetingType": { "type": "string", "enum": ["native", "external"] },
         "externalMeetingUrl": { "type": "string", "maxLength": 500 },
-        "clinicalTags": { "type": "array", "description": "Clinical experience tags selected by the professional for matching" },
-        "isAcceptingNewPatients": { "type": "boolean", "description": "Whether the professional is currently accepting new patients in matching and search results" },
-        "galleryPhotos": { "type": "array", "description": "Up to 9 public profile gallery photos configured by the professional" },
-        "professionalReferences": { "type": "array", "description": "Peer, supervisor, and institutional references for the public profile" },
-        "onlineTools": { "type": "array", "description": "Online care tools enabled by the professional" },
-        "customOnlineTools": { "type": "array", "description": "Custom online care tools added by the professional" },
-        "inPersonLocation": { "type": "object", "description": "Optional custom in-person consultation location details" },
+        "patientProfile": { "type": "object" },
+        "professionalProfile": { "type": "object" },
+        "clinicUnitId": { "type": "string", "maxLength": 128 },
+        "clinicUnit": { "type": "object" },
+        "galleryPhotos": { "type": "array" },
+        "professionalReferences": { "type": "array" },
+        "onlineTools": { "type": "array" },
+        "customOnlineTools": { "type": "array" },
+        "inPersonLocation": { "type": "object" },
         "joinedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "email", "role", "joinedAt"]
+    },
+    "PublicProfessional": {
+      "title": "PublicProfessional",
+      "description": "PII-free public catalog card for verified professionals",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["psychologist", "therapist", "psychoanalyst", "pastor", "professional"] },
+        "professionalType": { "type": "string", "enum": ["psychologist", "therapist", "psychoanalyst", "pastor"] },
+        "careCategory": { "type": "string", "enum": ["therapy", "biblical"] },
+        "crp": { "type": "string", "maxLength": 50 },
+        "registrationNumber": { "type": "string", "maxLength": 50 },
+        "ministryOrChurch": { "type": "string", "maxLength": 100 },
+        "bio": { "type": "string", "maxLength": 2000 },
+        "hourlyRate": { "type": "number" },
+        "sessionDuration": { "type": "number" },
+        "approaches": { "type": "array" },
+        "formations": { "type": "array" },
+        "specializations": { "type": "array" },
+        "clinicalTags": { "type": "array" },
+        "avatar": { "type": "string", "maxLength": 1000 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 10 },
+        "defaultMeetingType": { "type": "string", "enum": ["native", "external"] },
+        "externalMeetingUrl": { "type": "string", "maxLength": 500 },
+        "professionalProfile": { "type": "object" },
+        "isAcceptingNewPatients": { "type": "boolean" },
+        "clinicUnitId": { "type": "string", "maxLength": 128 },
+        "galleryPhotos": { "type": "array" },
+        "professionalReferences": { "type": "array" },
+        "onlineTools": { "type": "array" },
+        "customOnlineTools": { "type": "array" },
+        "inPersonLocation": { "type": "object" },
+        "verifiedAt": { "type": "string" },
+        "joinedAt": { "type": "string" }
+      },
+      "required": ["id", "name", "role", "professionalType", "careCategory", "joinedAt"]
+    },
+    "MatchingProfile": {
+      "title": "MatchingProfile",
+      "description": "Anonymized patient matching preferences without email or phone PII",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "displayInitials": { "type": "string", "maxLength": 60 },
+        "patientProfile": { "type": "object" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "patientId", "displayInitials", "patientProfile", "updatedAt"]
     },
     "AvailabilitySlot": {
       "title": "AvailabilitySlot",
@@ -54,19 +130,19 @@
     },
     "Appointment": {
       "title": "Appointment",
-      "description": "Telehealth appointment booking between patient and professional",
+      "description": "Telehealth or in-person appointment booking between patient and professional",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "psychologistId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "psychologistName": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "psychologistAvatar": { "type": "string", "maxLength": 500 },
+        "psychologistName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "psychologistAvatar": { "type": "string", "maxLength": 1000 },
         "psychologistCrp": { "type": "string", "maxLength": 50 },
         "professionalType": { "type": "string", "enum": ["psychologist", "therapist", "psychoanalyst", "pastor"] },
         "careCategory": { "type": "string", "enum": ["therapy", "biblical"] },
         "patientId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "patientName": { "type": "string", "minLength": 1, "maxLength": 100 },
-        "patientEmail": { "type": "string", "format": "email", "maxLength": 120 },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "patientEmail": { "type": "string", "format": "email", "maxLength": 150 },
         "patientPhone": { "type": "string", "maxLength": 30 },
         "date": { "type": "string", "minLength": 10, "maxLength": 10 },
         "time": { "type": "string", "minLength": 4, "maxLength": 10 },
@@ -81,6 +157,22 @@
       },
       "required": ["id", "psychologistId", "psychologistName", "patientId", "patientName", "patientEmail", "date", "time", "endTime", "status", "meetingType", "createdAt"]
     },
+    "AppointmentLock": {
+      "title": "AppointmentLock",
+      "description": "Atomic reservation lock preventing double-booking race conditions on slots",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 200 },
+        "appointmentId": { "type": "string", "maxLength": 128 },
+        "psychologistId": { "type": "string", "maxLength": 128 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 10 },
+        "time": { "type": "string", "maxLength": 10 },
+        "status": { "type": "string", "enum": ["scheduled", "in_progress", "completed", "cancelled"] },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "appointmentId", "psychologistId", "patientId", "date", "time", "status", "updatedAt"]
+    },
     "MedicalRecord": {
       "title": "MedicalRecord",
       "description": "Confidential electronic patient health or pastoral counseling record managed by the professional",
@@ -89,7 +181,7 @@
         "id": { "type": "string", "maxLength": 128 },
         "appointmentId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "patientId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "patientName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "psychologistId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "professionalType": { "type": "string", "enum": ["psychologist", "therapist", "psychoanalyst", "pastor"] },
         "careCategory": { "type": "string", "enum": ["therapy", "biblical"] },
@@ -110,16 +202,30 @@
         "id": { "type": "string", "maxLength": 128 },
         "appointmentId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "senderRole": { "type": "string", "enum": ["patient", "psychologist", "therapist", "psychoanalyst", "pastor", "professional"] },
         "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
         "timestamp": { "type": "string", "maxLength": 50 }
       },
       "required": ["id", "appointmentId", "senderId", "senderName", "senderRole", "text", "timestamp"]
     },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "WebRTC SDP signaling session state for an active appointment",
+      "type": "object",
+      "properties": {
+        "appointmentId": { "type": "string", "maxLength": 128 },
+        "psychologistId": { "type": "string", "maxLength": 128 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "offer": { "type": "object" },
+        "answer": { "type": "object" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["appointmentId", "psychologistId", "patientId", "updatedAt"]
+    },
     "PsychologicalRecord": {
       "title": "PsychologicalRecord",
-      "description": "Complete psychological clinical record with patient identification, demand, history, therapeutic plan, evolution sessions, and audit trail",
+      "description": "Complete psychological clinical record with AES-256-GCM encrypted notes and CFP audit log",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -127,9 +233,28 @@
         "professionalId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "status": { "type": "string", "enum": ["active", "paused", "discharged", "abandoned", "referred"] },
         "createdAt": { "type": "string" },
-        "updatedAt": { "type": "string" }
+        "updatedAt": { "type": "string" },
+        "closureDate": { "type": "string" },
+        "closureReason": { "type": "string", "maxLength": 500 },
+        "identification": { "type": "object" },
+        "isMinor": { "type": "boolean" },
+        "legalGuardian": { "type": "object" },
+        "emergencyContact": { "type": "object" },
+        "professional": { "type": "object" },
+        "initialDemand": { "type": "object" },
+        "history": { "type": "object" },
+        "initialAssessment": { "type": "object" },
+        "therapeuticPlan": { "type": "object" },
+        "consents": { "type": "object" },
+        "sessions": { "type": "array" },
+        "milestones": { "type": "array" },
+        "attachments": { "type": "array" },
+        "auditLogs": { "type": "array" },
+        "isEncrypted": { "type": "boolean" },
+        "encryptionAlgorithm": { "type": "string", "maxLength": 80 },
+        "retentionUntil": { "type": "string" }
       },
-      "required": ["id", "patientId", "professionalId", "status", "createdAt", "updatedAt"]
+      "required": ["id", "patientId", "professionalId", "status", "createdAt", "updatedAt", "isEncrypted", "encryptionAlgorithm", "retentionUntil"]
     },
     "ClinicalForm": {
       "title": "ClinicalForm",
@@ -138,7 +263,7 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "professionalId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "professionalName": { "type": "string", "maxLength": 100 },
+        "professionalName": { "type": "string", "maxLength": 120 },
         "title": { "type": "string", "minLength": 1, "maxLength": 150 },
         "description": { "type": "string", "maxLength": 1000 },
         "category": { "type": "string", "enum": ["anxiety", "mood", "followup", "burnout", "anamnesis", "general"] },
@@ -146,6 +271,7 @@
         "isAnonymous": { "type": "boolean" },
         "allowMultipleSubmissions": { "type": "boolean" },
         "periodicity": { "type": "string", "enum": ["weekly", "biweekly", "monthly", "on_demand"] },
+        "questions": { "type": "array" },
         "createdAt": { "type": "string" },
         "updatedAt": { "type": "string" }
       },
@@ -153,7 +279,7 @@
     },
     "FormDispatch": {
       "title": "FormDispatch",
-      "description": "Individual dispatch records sent by professionals to specific patients with timestamps and deadlines",
+      "description": "Individual dispatch records sent by professionals to specific patients",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -161,8 +287,8 @@
         "formTitle": { "type": "string", "maxLength": 150 },
         "professionalId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "patientId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "patientName": { "type": "string", "maxLength": 100 },
-        "patientEmail": { "type": "string", "format": "email", "maxLength": 120 },
+        "patientName": { "type": "string", "maxLength": 120 },
+        "patientEmail": { "type": "string", "format": "email", "maxLength": 150 },
         "sentAt": { "type": "string" },
         "deadline": { "type": "string", "maxLength": 30 },
         "status": { "type": "string", "enum": ["pending", "completed", "expired"] },
@@ -174,7 +300,7 @@
     },
     "FormSubmission": {
       "title": "FormSubmission",
-      "description": "Patient survey and clinical monitoring responses with encrypted clinical answers and submission timestamps",
+      "description": "Encrypted patient clinical responses (plaintext answers strictly omitted from Firestore)",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -183,18 +309,39 @@
         "dispatchId": { "type": "string", "maxLength": 128 },
         "professionalId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "patientId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "patientName": { "type": "string", "maxLength": 100 },
-        "patientEmail": { "type": "string", "format": "email", "maxLength": 120 },
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 120 },
+        "patientEmail": { "type": "string", "format": "email", "maxLength": 150 },
         "submittedAt": { "type": "string" },
-        "encryptedPayload": { "type": "string" },
+        "encryptedPayload": { "type": "string", "minLength": 1 },
         "isReadByProfessional": { "type": "boolean" },
-        "readAt": { "type": "string" }
+        "readAt": { "type": "string" },
+        "notesFromProfessional": { "type": "string", "maxLength": 1000 }
       },
-      "required": ["id", "formId", "professionalId", "patientId", "submittedAt", "isReadByProfessional"]
+      "required": ["id", "formId", "professionalId", "patientId", "submittedByUid", "submittedAt", "encryptedPayload", "isReadByProfessional"]
+    },
+    "PatientInvite": {
+      "title": "PatientInvite",
+      "description": "Persisted invitation sent by a verified professional to an anonymized matching patient",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "professionalId": { "type": "string", "maxLength": 128 },
+        "professionalName": { "type": "string", "maxLength": 120 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 120 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "proposedDate": { "type": "string", "maxLength": 10 },
+        "proposedTime": { "type": "string", "maxLength": 10 },
+        "profileLink": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "professionalId", "professionalName", "patientId", "patientName", "message", "profileLink", "status", "createdAt"]
     },
     "ClinicUnit": {
       "title": "ClinicUnit",
-      "description": "Physical clinical healthcare unit with regulatory credentials (CNPJ, CNES, RT CRP), contacts, media photos, address, accessibility, and service modalities",
+      "description": "Physical clinical healthcare unit with regulatory credentials, media, and accessibility",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -206,7 +353,8 @@
         "technicalLeadCrp": { "type": "string", "minLength": 1, "maxLength": 50 },
         "landlinePhone": { "type": "string", "maxLength": 30 },
         "receptionWhatsapp": { "type": "string", "maxLength": 30 },
-        "institutionalEmail": { "type": "string", "format": "email", "maxLength": 120 },
+        "institutionalEmail": { "type": "string", "format": "email", "maxLength": 150 },
+        "photos": { "type": "array" },
         "zipCode": { "type": "string", "maxLength": 20 },
         "street": { "type": "string", "maxLength": 150 },
         "number": { "type": "string", "maxLength": 20 },
@@ -214,11 +362,53 @@
         "neighborhood": { "type": "string", "maxLength": 100 },
         "city": { "type": "string", "maxLength": 100 },
         "state": { "type": "string", "maxLength": 10 },
+        "coordinates": { "type": "object" },
         "operatingHours": { "type": "string", "maxLength": 200 },
+        "accessibilityItems": { "type": "array" },
+        "serviceTypes": { "type": "array" },
+        "guestWifiName": { "type": "string", "maxLength": 80 },
+        "guestWifiNote": { "type": "string", "maxLength": 300 },
+        "createdByUserId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string" },
         "updatedAt": { "type": "string" }
       },
-      "required": ["id", "cnpj", "tradeName", "legalName", "technicalLeadName", "technicalLeadCrp", "zipCode", "street", "number", "city", "state", "createdAt"]
+      "required": ["id", "cnpj", "tradeName", "legalName", "technicalLeadName", "technicalLeadCrp", "zipCode", "street", "number", "city", "state", "createdByUserId", "createdAt", "updatedAt"]
+    },
+    "ClinicCheckin": {
+      "title": "ClinicCheckin",
+      "description": "Digital reception check-in record triggered via clinic QR code",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "unitId": { "type": "string", "maxLength": 128 },
+        "unitOwnerId": { "type": "string", "maxLength": 128 },
+        "unitTradeName": { "type": "string", "maxLength": 150 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "patientName": { "type": "string", "maxLength": 120 },
+        "patientPhone": { "type": "string", "maxLength": 30 },
+        "targetProfessionalName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "unitId", "unitTradeName", "patientName", "targetProfessionalName", "createdAt"]
+    },
+    "MoodEntry": {
+      "title": "MoodEntry",
+      "description": "Patient daily emotional mood tracker entry scoped strictly to the owner UID",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "patientId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 10 },
+        "timestamp": { "type": "string" },
+        "mood": { "type": "number" },
+        "energy": { "type": "number" },
+        "feelings": { "type": "array" },
+        "factors": { "type": "array" },
+        "note": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "patientId", "date", "timestamp", "mood", "energy", "feelings", "factors", "createdAt"]
     },
     "PatientTestimonial": {
       "title": "PatientTestimonial",
@@ -228,7 +418,7 @@
         "id": { "type": "string", "maxLength": 128 },
         "professionalId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "patientId": { "type": "string", "minLength": 1, "maxLength": 128 },
-        "patientName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "isAnonymousInitials": { "type": "boolean" },
         "rating": { "type": "number" },
         "comment": { "type": "string", "minLength": 1, "maxLength": 1500 },
@@ -236,12 +426,42 @@
         "createdAt": { "type": "string" }
       },
       "required": ["id", "professionalId", "patientId", "patientName", "rating", "comment", "createdAt"]
+    },
+    "ContactInquiry": {
+      "title": "ContactInquiry",
+      "description": "Support contact inquiry submitted via Fale Conosco",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 3000 },
+        "protocol": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["pending", "reviewed", "resolved"] },
+        "createdAt": { "type": "string" },
+        "firestoreTimestamp": { "type": "string" }
+      },
+      "required": ["id", "name", "email", "subject", "message", "protocol", "status", "createdAt"]
     }
   },
   "firestore": {
+    "/admins/{adminUid}": {
+      "schema": "AdminGrant",
+      "description": "Explicit admin credentials documents"
+    },
     "/users/{userId}": {
       "schema": "User",
-      "description": "User profiles for registered professionals and patients"
+      "description": "Private user profiles for registered professionals and patients"
+    },
+    "/publicProfessionals/{profId}": {
+      "schema": "PublicProfessional",
+      "description": "PII-free public catalog cards for verified specialists"
+    },
+    "/matchingProfiles/{patientId}": {
+      "schema": "MatchingProfile",
+      "description": "Anonymized patient matching profiles without email or phone"
     },
     "/slots/{slotId}": {
       "schema": "AvailabilitySlot",
@@ -251,13 +471,17 @@
       "schema": "Appointment",
       "description": "Scheduled therapy and biblical counseling appointments"
     },
+    "/appointmentLocks/{lockId}": {
+      "schema": "AppointmentLock",
+      "description": "Transactional slot reservation locks preventing double booking"
+    },
     "/medicalRecords/{recordId}": {
       "schema": "MedicalRecord",
       "description": "Confidential medical record documents (PEP) and pastoral records managed by professionals"
     },
     "/psychologicalRecords/{recordId}": {
       "schema": "PsychologicalRecord",
-      "description": "Electronic psychological medical records and evolution timelines"
+      "description": "Encrypted electronic psychological medical records and evolution timelines"
     },
     "/clinicalForms/{formId}": {
       "schema": "ClinicalForm",
@@ -269,20 +493,39 @@
     },
     "/formSubmissions/{submissionId}": {
       "schema": "FormSubmission",
-      "description": "Completed psychological questionnaires and encrypted response data"
+      "description": "Completed psychological questionnaires with AES-256-GCM encrypted payload"
     },
     "/messages/{messageId}": {
       "schema": "ChatMessage",
       "description": "Real-time consultation chat messages"
     },
+    "/callSessions/{appointmentId}": {
+      "schema": "CallSession",
+      "description": "WebRTC peer-to-peer signaling session for an appointment"
+    },
+    "/patientInvites/{inviteId}": {
+      "schema": "PatientInvite",
+      "description": "Persisted patient matching invitations sent by professionals"
+    },
     "/clinicUnits/{unitId}": {
       "schema": "ClinicUnit",
       "description": "Registered clinic units and physical consultation facilities"
     },
+    "/clinicCheckins/{checkinId}": {
+      "schema": "ClinicCheckin",
+      "description": "Persisted digital reception check-ins from clinic QR codes"
+    },
+    "/moodEntries/{entryId}": {
+      "schema": "MoodEntry",
+      "description": "Patient mood tracker entries scoped strictly to owner UID"
+    },
     "/testimonials/{testimonialId}": {
       "schema": "PatientTestimonial",
       "description": "Patient testimonials published for professionals"
+    },
+    "/contactInquiries/{inquiryId}": {
+      "schema": "ContactInquiry",
+      "description": "Contact inquiries submitted via Fale Conosco"
     }
   }
 }
-

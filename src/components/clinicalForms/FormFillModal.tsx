@@ -35,8 +35,6 @@ export const FormFillModal: React.FC<FormFillModalProps> = ({
   patientEmail,
   onCompleted,
 }) => {
-  if (!isOpen) return null;
-
   // Initialize answer states
   const [answers, setAnswers] = useState<Record<string, any>>(() => {
     const initial: Record<string, any> = {};
@@ -58,6 +56,8 @@ export const FormFillModal: React.FC<FormFillModalProps> = ({
     id: string;
     submittedAt: string;
   } | null>(null);
+
+  if (!isOpen) return null;
 
   // Compute progress
   const answeredCount = form.questions.filter(q => {

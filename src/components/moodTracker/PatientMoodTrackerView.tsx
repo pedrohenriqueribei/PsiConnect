@@ -8,6 +8,7 @@ import { MoodTrendsChart } from './MoodTrendsChart';
 import { DailyMoodQuickCheck } from './DailyMoodQuickCheck';
 import { MoodLogModal } from './MoodLogModal';
 import { MoodBadge, MoodIcon } from './MoodIcons';
+import { getLocalDateYYYYMMDD } from '../../utils/dateUtils';
 import {
   Plus,
   Calendar,
@@ -57,7 +58,7 @@ export const PatientMoodTrackerView: React.FC<PatientMoodTrackerViewProps> = ({
   const handleOpenNewModal = (initialMood?: MoodLevel, date?: string) => {
     setEditingEntry(null);
     setSelectedInitialMood(initialMood || 4);
-    setSelectedDate(date || new Date().toISOString().split('T')[0]);
+    setSelectedDate(date || getLocalDateYYYYMMDD());
     setIsModalOpen(true);
   };
 

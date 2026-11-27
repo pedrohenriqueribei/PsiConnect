@@ -63,6 +63,7 @@ import { CameraCaptureModal } from './CameraCaptureModal';
 import { processImageFile, processClinicPhotoFile } from '../utils/imageUtils';
 import { maskPhone, maskCEP, fetchAddressByCEP } from '../utils/maskUtils';
 import { PROFESSIONAL_GALLERY_PRESETS } from '../data/professionalGalleryPresets';
+import { uploadMediaToStorage } from '../services/firebase';
 
 const AGE_GROUP_LABELS: Record<AgeGroup, string> = {
   '18-25': '18 a 25 anos (Jovem Adulto)',
@@ -180,42 +181,70 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
       const dataUrl = isProf
         ? await processClinicPhotoFile(file, 900, 0.86)
         : await processImageFile(file, 480, 0.88);
-      setAvatar(dataUrl);
-      setAvatarFeedbackMsg('Foto da galeria carregada com sucesso!');
+      const storageUrl = await uploadMediaToStorage(
+        `users/${user.id}/avatar_${Date.now()}.jpg`,
+        dataUrl
+      );
+      setAvatar(storageUrl);
+      setAvatarFeedbackMsg('Foto de perfil salva com sucesso!');
       setTimeout(() => setAvatarFeedbackMsg(null), 4000);
     } catch (err: any) {
-      console.error('Erro ao processar imagem:', err);
-      setAvatarErrorMsg(err?.message || 'Erro ao carregar a foto selecionada.');
+      setAvatarErrorMsg(err?.message || 'Erro ao enviar a foto selecionada.');
     } finally {
       setIsProcessingImage(false);
     }
   };
 
-  const handlePhotoCaptured = (dataUrl: string) => {
+  const handlePhotoCaptured = async (dataUrl: string) => {
     if (cameraTarget === 'gallery') {
-      setGalleryPhotos(prev => {
-        if (prev.length >= 9) {
-          setGalleryErrorMsg('Sua galeria já atingiu o limite máximo de 9 fotos.');
-          return prev;
-        }
-        const nextPhoto: ProfileGalleryPhoto = {
-          id: `gal_${Date.now()}`,
-          url: dataUrl,
-          caption: `Ambiente do Consultório ${prev.length + 1}`,
-          category: 'consultorio',
-          order: prev.length,
-        };
+      if (galleryPhotos.length >= 9) {
+        setGalleryErrorMsg('Sua galeria já atingiu o limite máximo de 9 fotos.');
+        return;
+      }
+      setIsProcessingGalleryImage(true);
+      setGalleryErrorMsg(null);
+      try {
+        const photoId = `gal_${Date.now()}`;
+        const storageUrl = await uploadMediaToStorage(
+          `users/${user.id}/gallery/${photoId}.jpg`,
+          dataUrl
+        );
+        setGalleryPhotos(prev => {
+          if (prev.length >= 9) return prev;
+          const nextPhoto: ProfileGalleryPhoto = {
+            id: photoId,
+            url: storageUrl,
+            caption: `Ambiente do Consultório ${prev.length + 1}`,
+            category: 'consultorio',
+            order: prev.length,
+          };
+          return [...prev, nextPhoto];
+        });
         setGalleryFeedbackMsg('Foto capturada e adicionada à galeria!');
         setTimeout(() => setGalleryFeedbackMsg(null), 4000);
-        return [...prev, nextPhoto];
-      });
+      } catch (err: any) {
+        setGalleryErrorMsg(err?.message || 'Erro ao enviar foto capturada.');
+      } finally {
+        setIsProcessingGalleryImage(false);
+      }
       return;
     }
 
-    setAvatar(dataUrl);
+    setIsProcessingImage(true);
     setAvatarErrorMsg(null);
-    setAvatarFeedbackMsg('Foto tirada com a câmera e aplicada com sucesso!');
-    setTimeout(() => setAvatarFeedbackMsg(null), 4000);
+    try {
+      const storageUrl = await uploadMediaToStorage(
+        `users/${user.id}/avatar_${Date.now()}.jpg`,
+        dataUrl
+      );
+      setAvatar(storageUrl);
+      setAvatarFeedbackMsg('Foto tirada com a câmera e aplicada com sucesso!');
+      setTimeout(() => setAvatarFeedbackMsg(null), 4000);
+    } catch (err: any) {
+      setAvatarErrorMsg(err?.message || 'Erro ao enviar foto capturada.');
+    } finally {
+      setIsProcessingImage(false);
+    }
   };
 
   const handleRemovePhoto = () => {
@@ -436,9 +465,14 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
       const added: ProfileGalleryPhoto[] = [];
       for (let i = 0; i < selectedFiles.length; i += 1) {
         const dataUrl = await processClinicPhotoFile(selectedFiles[i], 720, 0.72);
+        const photoId = `gal_${Date.now()}_${i}`;
+        const storageUrl = await uploadMediaToStorage(
+          `users/${user.id}/gallery/${photoId}.jpg`,
+          dataUrl
+        );
         added.push({
-          id: `gal_${Date.now()}_${i}`,
-          url: dataUrl,
+          id: photoId,
+          url: storageUrl,
           caption:
             selectedFiles[i].name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ').slice(0, 60) ||
             `Foto do espaço ${galleryPhotos.length + i + 1}`,

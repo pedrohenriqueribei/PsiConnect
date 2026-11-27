@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Shield, Lock, Eye, KeyRound, CheckCircle2, X, AlertTriangle } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Shield, Lock, Eye, KeyRound, CheckCircle2, X } from 'lucide-react';
 import { recordSecurity } from '../../services/recordSecurity';
 import { PsychologicalRecord } from '../../types/psychologicalRecord';
 
@@ -15,25 +15,22 @@ export const EncryptionInspectorModal: React.FC<EncryptionInspectorModalProps> =
   record,
 }) => {
   const [activeField, setActiveField] = useState<'chiefComplaint' | 'diagnosis' | 'sessionSummary'>('chiefComplaint');
-
-  if (!isOpen) return null;
+  const [cipherText, setCipherText] = useState<string>('Criptografando com Web Crypto AES-256-GCM...');
 
   const latestSession = record.sessions[0];
 
-  const getFieldValues = () => {
+  const getPlainValues = () => {
     switch (activeField) {
       case 'diagnosis':
         return {
           title: 'Hipótese Diagnóstica / Impressão Clínica',
           plain: record.initialAssessment.diagnosticHypothesis,
-          cipher: recordSecurity.encryptClinicalText(record.initialAssessment.diagnosticHypothesis),
           section: '7. Avaliação Inicial',
         };
       case 'sessionSummary':
         return {
           title: 'Conteúdo da Última Sessão Registrada',
           plain: latestSession ? latestSession.summaryContent : 'Nenhuma sessão registrada ainda.',
-          cipher: latestSession ? recordSecurity.encryptClinicalText(latestSession.summaryContent) : 'N/A',
           section: 'Registro de Evolução Clínica',
         };
       case 'chiefComplaint':
@@ -41,13 +38,44 @@ export const EncryptionInspectorModal: React.FC<EncryptionInspectorModalProps> =
         return {
           title: 'Queixa Principal & Demanda Inicial',
           plain: record.initialDemand.chiefComplaint,
-          cipher: recordSecurity.encryptClinicalText(record.initialDemand.chiefComplaint),
           section: '5. Demanda Inicial',
         };
     }
   };
 
-  const fieldData = getFieldValues();
+  const plainData = getPlainValues();
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    const textToEncrypt =
+      activeField === 'sessionSummary' && !latestSession ? '' : plainData.plain;
+
+    if (!textToEncrypt) {
+      setCipherText('N/A');
+      return;
+    }
+
+    recordSecurity
+      .encryptClinicalText(textToEncrypt, { scopeId: `record:${record.id}` })
+      .then(res => {
+        if (!cancelled) setCipherText(res);
+      })
+      .catch(() => {
+        if (!cancelled) setCipherText('Erro ao gerar envelope criptográfico');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, activeField, plainData.plain, latestSession, record.id]);
+
+  if (!isOpen) return null;
+
+  const fieldData = {
+    ...plainData,
+    cipher: cipherText,
+  };
   const algInfo = recordSecurity.getAlgorithmDetails();
 
   return (

@@ -1,59 +1,861 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Default global deny for all paths not explicitly matched
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Helper Functions
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(docId) {
+      return docId is string && docId.size() >= 1 && docId.size() <= 200 && docId.matches('^[a-zA-Z0-9_.-]+$');
+    }
+
+    function isBootstrapAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower() == 'psiconnect.plataforma@gmail.com';
+    }
+
+    // Only use isAdmin() in get / write / delete (never inside allow list)
+    function isAdmin() {
+      return isBootstrapAdmin()
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidRole(r) {
+      return r in ['patient', 'psychologist', 'therapist', 'psychoanalyst', 'pastor', 'professional'];
+    }
+
+    function isValidProfType(t) {
+      return t in ['psychologist', 'therapist', 'psychoanalyst', 'pastor'];
+    }
+
+    function isValidCareCategory(c) {
+      return c in ['therapy', 'biblical'];
+    }
+
+    function isValidAppointmentStatus(s) {
+      return s in ['scheduled', 'in_progress', 'completed', 'cancelled'];
+    }
+
+    function isValidMeetingType(m) {
+      return m in ['native', 'external'];
+    }
+
+    function isSafeOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isSafeOptionalNumber(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isSafeOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isSafeOptionalList(data, field, maxItems) {
+      return !(field in data) || (data[field] is list && data[field].size() <= maxItems);
+    }
+
+    function isSafeOptionalMap(data, field) {
+      return !(field in data) || data[field] is map;
+    }
+
+    // =========================================================================
+    // 1. /test/connection (Boot connectivity probe only)
+    // =========================================================================
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // =========================================================================
+    // 2. /admins/{adminUid}
+    // =========================================================================
+    match /admins/{adminUid} {
+      allow get: if isOwner(adminUid);
+      allow list: if false;
+      allow create: if isOwner(adminUid)
+        && isBootstrapAdmin()
+        && isValidId(adminUid)
+        && request.resource.data.keys().hasAll(['uid', 'email', 'grantedAt'])
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'grantedAt'])
+        && request.resource.data.uid == adminUid
+        && request.resource.data.email is string
+        && request.resource.data.email.size() <= 150
+        && request.resource.data.grantedAt is string;
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 3. /users/{userId} (Private Account & PII; strictly no passwordHash)
+    // =========================================================================
+    function isValidUserSchema(data, userId) {
+      let allowedKeys = [
+        'id', 'name', 'email', 'role', 'isAdmin', 'emailVerified',
+        'verificationStatus', 'requestedRole', 'verifiedAt', 'verifiedBy',
+        'verificationRejectionReason', 'professionalType', 'careCategory',
+        'phone', 'crp', 'registrationNumber', 'ministryOrChurch', 'bio',
+        'hourlyRate', 'sessionDuration', 'approaches', 'formations',
+        'specializations', 'clinicalTags', 'isAcceptingNewPatients', 'avatar',
+        'city', 'state', 'defaultMeetingType', 'externalMeetingUrl',
+        'patientProfile', 'professionalProfile', 'clinicUnitId', 'clinicUnit',
+        'galleryPhotos', 'professionalReferences', 'onlineTools',
+        'customOnlineTools', 'inPersonLocation', 'joinedAt'
+      ];
+      return data.keys().hasAll(['id', 'name', 'email', 'role', 'joinedAt'])
+        && data.keys().hasOnly(allowedKeys)
+        && !('passwordHash' in data)
+        && data.id == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && isValidRole(data.role)
+        && data.joinedAt is string && data.joinedAt.size() <= 60
+        && isSafeOptionalBool(data, 'isAdmin')
+        && isSafeOptionalBool(data, 'emailVerified')
+        && (!('verificationStatus' in data) || data.verificationStatus in ['none', 'pending', 'approved', 'rejected'])
+        && (!('requestedRole' in data) || isValidRole(data.requestedRole))
+        && isSafeOptionalString(data, 'verifiedAt', 60)
+        && isSafeOptionalString(data, 'verifiedBy', 128)
+        && isSafeOptionalString(data, 'verificationRejectionReason', 500)
+        && (!('professionalType' in data) || isValidProfType(data.professionalType))
+        && (!('careCategory' in data) || isValidCareCategory(data.careCategory))
+        && isSafeOptionalString(data, 'phone', 30)
+        && isSafeOptionalString(data, 'crp', 50)
+        && isSafeOptionalString(data, 'registrationNumber', 50)
+        && isSafeOptionalString(data, 'ministryOrChurch', 100)
+        && isSafeOptionalString(data, 'bio', 2000)
+        && isSafeOptionalNumber(data, 'hourlyRate', 0, 50000)
+        && isSafeOptionalNumber(data, 'sessionDuration', 15, 240)
+        && isSafeOptionalList(data, 'approaches', 30)
+        && isSafeOptionalList(data, 'formations', 30)
+        && isSafeOptionalList(data, 'specializations', 30)
+        && isSafeOptionalList(data, 'clinicalTags', 40)
+        && isSafeOptionalBool(data, 'isAcceptingNewPatients')
+        && isSafeOptionalString(data, 'avatar', 1000)
+        && isSafeOptionalString(data, 'city', 100)
+        && isSafeOptionalString(data, 'state', 10)
+        && (!('defaultMeetingType' in data) || isValidMeetingType(data.defaultMeetingType))
+        && isSafeOptionalString(data, 'externalMeetingUrl', 500)
+        && isSafeOptionalMap(data, 'patientProfile')
+        && isSafeOptionalMap(data, 'professionalProfile')
+        && isSafeOptionalString(data, 'clinicUnitId', 128)
+        && isSafeOptionalMap(data, 'clinicUnit')
+        && isSafeOptionalList(data, 'galleryPhotos', 12)
+        && isSafeOptionalList(data, 'professionalReferences', 20)
+        && isSafeOptionalList(data, 'onlineTools', 20)
+        && isSafeOptionalList(data, 'customOnlineTools', 20)
+        && isSafeOptionalMap(data, 'inPersonLocation');
+    }
+
     match /users/{userId} {
-      allow read, write: if true;
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isBootstrapAdmin();
+
+      // Self-registration cannot escalate role beyond 'patient' or mark verificationStatus approved
+      allow create: if isValidId(userId)
+        && isValidUserSchema(request.resource.data, userId)
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && request.resource.data.role == 'patient'
+            && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false)
+            && (!('verificationStatus' in request.resource.data) || request.resource.data.verificationStatus in ['none', 'pending'])
+            && !('verifiedAt' in request.resource.data)
+            && !('verifiedBy' in request.resource.data)
+          )
+        );
+
+      // Owner cannot self-promote role/verificationStatus/isAdmin; admin can verify professionals
+      allow update: if isValidId(userId)
+        && isValidUserSchema(request.resource.data, userId)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.joinedAt == resource.data.joinedAt
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && request.resource.data.role == resource.data.role
+            && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == resource.data.get('isAdmin', false))
+            && (
+              !('verificationStatus' in request.resource.data)
+              || request.resource.data.verificationStatus == resource.data.get('verificationStatus', 'none')
+              || (request.resource.data.verificationStatus == 'pending' && resource.data.get('verificationStatus', 'none') != 'approved')
+            )
+            && (
+              !('verifiedAt' in request.resource.data)
+              || request.resource.data.verifiedAt == resource.data.get('verifiedAt', '')
+            )
+            && (
+              !('verifiedBy' in request.resource.data)
+              || request.resource.data.verifiedBy == resource.data.get('verifiedBy', '')
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 4. /publicProfessionals/{profId} (PII-Free Verified Specialist Catalog)
+    // =========================================================================
+    function isValidPublicProfSchema(data, profId) {
+      let allowedKeys = [
+        'id', 'name', 'role', 'professionalType', 'careCategory',
+        'crp', 'registrationNumber', 'ministryOrChurch', 'bio',
+        'hourlyRate', 'sessionDuration', 'approaches', 'formations',
+        'specializations', 'clinicalTags', 'avatar', 'city', 'state',
+        'defaultMeetingType', 'externalMeetingUrl', 'professionalProfile',
+        'isAcceptingNewPatients', 'clinicUnitId', 'galleryPhotos',
+        'professionalReferences', 'onlineTools', 'customOnlineTools',
+        'inPersonLocation', 'verifiedAt', 'joinedAt'
+      ];
+      return data.keys().hasAll(['id', 'name', 'role', 'professionalType', 'careCategory', 'joinedAt'])
+        && data.keys().hasOnly(allowedKeys)
+        && !('email' in data)
+        && !('phone' in data)
+        && !('passwordHash' in data)
+        && data.id == profId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.role != 'patient' && isValidRole(data.role)
+        && isValidProfType(data.professionalType)
+        && isValidCareCategory(data.careCategory)
+        && isSafeOptionalString(data, 'avatar', 1000)
+        && isSafeOptionalString(data, 'bio', 2000)
+        && isSafeOptionalNumber(data, 'hourlyRate', 0, 50000)
+        && isSafeOptionalNumber(data, 'sessionDuration', 15, 240);
+    }
+
+    function isVerifiedProUser(profId) {
+      let u = get(/databases/$(database)/documents/users/$(profId)).data;
+      return u.role != 'patient' && u.get('verificationStatus', 'none') == 'approved';
+    }
+
+    match /publicProfessionals/{profId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(profId)
+        && isValidPublicProfSchema(request.resource.data, profId)
+        && (isAdmin() || (isOwner(profId) && isVerifiedProUser(profId)));
+      allow delete: if isAdmin() || isOwner(profId);
+    }
+
+    // =========================================================================
+    // 5. /matchingProfiles/{patientId} (Anonymized Patient Preferences, Zero PII)
+    // =========================================================================
+    match /matchingProfiles/{patientId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isValidId(patientId)
+        && isOwner(patientId)
+        && request.resource.data.keys().hasAll(['id', 'patientId', 'displayInitials', 'patientProfile', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['id', 'patientId', 'displayInitials', 'patientProfile', 'updatedAt'])
+        && !('email' in request.resource.data)
+        && !('phone' in request.resource.data)
+        && request.resource.data.id == patientId
+        && request.resource.data.patientId == patientId
+        && request.resource.data.displayInitials is string
+        && request.resource.data.displayInitials.size() <= 60
+        && request.resource.data.patientProfile is map
+        && request.resource.data.updatedAt is string;
+      allow delete: if isOwner(patientId) || isAdmin();
+    }
+
+    // =========================================================================
+    // 6. /slots/{slotId}
+    // =========================================================================
+    function isValidSlotSchema(data, slotId) {
+      let allowedKeys = [
+        'id', 'psychologistId', 'dayOfWeek', 'startTime', 'endTime',
+        'isActive', 'startDate', 'endDate', 'isSocial', 'socialRate'
+      ];
+      return data.keys().hasAll(['id', 'psychologistId', 'dayOfWeek', 'startTime', 'endTime', 'isActive'])
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == slotId
+        && data.psychologistId is string && data.psychologistId.size() >= 1 && data.psychologistId.size() <= 128
+        && data.dayOfWeek is int && data.dayOfWeek >= 0 && data.dayOfWeek <= 6
+        && data.startTime is string && data.startTime.size() >= 4 && data.startTime.size() <= 10
+        && data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 10
+        && data.isActive is bool
+        && isSafeOptionalString(data, 'startDate', 10)
+        && isSafeOptionalString(data, 'endDate', 10)
+        && isSafeOptionalBool(data, 'isSocial')
+        && isSafeOptionalNumber(data, 'socialRate', 0, 50000);
     }
 
     match /slots/{slotId} {
-      allow read, write: if true;
+      allow get, list: if true;
+      allow create: if isSignedIn()
+        && isValidId(slotId)
+        && isValidSlotSchema(request.resource.data, slotId)
+        && request.resource.data.psychologistId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(slotId)
+        && isValidSlotSchema(request.resource.data, slotId)
+        && resource.data.psychologistId == request.auth.uid
+        && request.resource.data.psychologistId == resource.data.psychologistId
+        && request.resource.data.id == resource.data.id;
+      allow delete: if isSignedIn() && (resource.data.psychologistId == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================================
+    // 7. /appointments/{appointmentId}
+    // =========================================================================
+    function isValidAppointmentSchema(data, aptId) {
+      let allowedKeys = [
+        'id', 'psychologistId', 'psychologistName', 'psychologistAvatar',
+        'psychologistCrp', 'professionalType', 'careCategory',
+        'patientId', 'patientName', 'patientEmail', 'patientPhone',
+        'date', 'time', 'endTime', 'status', 'meetingType', 'meetingUrl',
+        'notesFromPatient', 'isSocial', 'socialRate', 'createdAt'
+      ];
+      return data.keys().hasAll([
+          'id', 'psychologistId', 'psychologistName', 'patientId',
+          'patientName', 'patientEmail', 'date', 'time', 'endTime',
+          'status', 'meetingType', 'createdAt'
+        ])
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == aptId
+        && data.psychologistId is string && data.psychologistId.size() >= 1 && data.psychologistId.size() <= 128
+        && data.psychologistName is string && data.psychologistName.size() >= 1 && data.psychologistName.size() <= 120
+        && data.patientId is string && data.patientId.size() >= 1 && data.patientId.size() <= 128
+        && data.patientName is string && data.patientName.size() >= 1 && data.patientName.size() <= 120
+        && data.patientEmail is string && data.patientEmail.size() >= 3 && data.patientEmail.size() <= 150
+        && data.date is string && data.date.size() == 10
+        && data.time is string && data.time.size() >= 4 && data.time.size() <= 10
+        && data.endTime is string && data.endTime.size() >= 4 && data.endTime.size() <= 10
+        && isValidAppointmentStatus(data.status)
+        && isValidMeetingType(data.meetingType)
+        && data.createdAt is string && data.createdAt.size() <= 60
+        && isSafeOptionalString(data, 'psychologistAvatar', 1000)
+        && isSafeOptionalString(data, 'psychologistCrp', 50)
+        && (!('professionalType' in data) || isValidProfType(data.professionalType))
+        && (!('careCategory' in data) || isValidCareCategory(data.careCategory))
+        && isSafeOptionalString(data, 'patientPhone', 30)
+        && isSafeOptionalString(data, 'meetingUrl', 500)
+        && isSafeOptionalString(data, 'notesFromPatient', 1000)
+        && isSafeOptionalBool(data, 'isSocial')
+        && isSafeOptionalNumber(data, 'socialRate', 0, 50000);
     }
 
     match /appointments/{appointmentId} {
-      allow read, write: if true;
+      allow get: if isSignedIn() && (
+        resource.data.patientId == request.auth.uid
+        || resource.data.psychologistId == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.patientId == request.auth.uid
+        || resource.data.psychologistId == request.auth.uid
+        || isBootstrapAdmin()
+      );
+      allow create: if isSignedIn()
+        && isValidId(appointmentId)
+        && isValidAppointmentSchema(request.resource.data, appointmentId)
+        && request.resource.data.patientId == request.auth.uid
+        && request.resource.data.status == 'scheduled';
+      allow update: if isSignedIn()
+        && isValidId(appointmentId)
+        && isValidAppointmentSchema(request.resource.data, appointmentId)
+        && (resource.data.patientId == request.auth.uid || resource.data.psychologistId == request.auth.uid)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.patientId == resource.data.patientId
+        && request.resource.data.psychologistId == resource.data.psychologistId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 8. /appointmentLocks/{lockId} (Atomic Double-Book Guard)
+    // =========================================================================
+    match /appointmentLocks/{lockId} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(lockId)
+        && request.resource.data.keys().hasAll(['id', 'appointmentId', 'psychologistId', 'patientId', 'date', 'time', 'status', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['id', 'appointmentId', 'psychologistId', 'patientId', 'date', 'time', 'status', 'updatedAt'])
+        && request.resource.data.id == lockId
+        && request.resource.data.patientId == request.auth.uid
+        && request.resource.data.status == 'scheduled';
+      allow update: if isSignedIn()
+        && isValidId(lockId)
+        && request.resource.data.keys().hasAll(['id', 'appointmentId', 'psychologistId', 'patientId', 'date', 'time', 'status', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['id', 'appointmentId', 'psychologistId', 'patientId', 'date', 'time', 'status', 'updatedAt'])
+        && request.resource.data.id == resource.data.id
+        && (
+          (
+            (resource.data.patientId == request.auth.uid || resource.data.psychologistId == request.auth.uid)
+            && isValidAppointmentStatus(request.resource.data.status)
+          )
+          || (
+            resource.data.status == 'cancelled'
+            && request.resource.data.patientId == request.auth.uid
+            && request.resource.data.status == 'scheduled'
+          )
+        );
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 9. /medicalRecords/{recordId} (Confidential PEP - Professional Only)
+    // =========================================================================
+    function isValidMedicalRecordSchema(data, recordId) {
+      let allowedKeys = [
+        'id', 'appointmentId', 'patientId', 'patientName', 'psychologistId',
+        'professionalType', 'careCategory', 'sessionDate', 'chiefComplaint',
+        'clinicalEvolution', 'privateNotes', 'recommendations', 'updatedAt'
+      ];
+      return data.keys().hasAll([
+          'id', 'appointmentId', 'patientId', 'patientName', 'psychologistId',
+          'sessionDate', 'chiefComplaint', 'clinicalEvolution', 'privateNotes', 'updatedAt'
+        ])
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == recordId
+        && data.psychologistId is string && data.psychologistId.size() <= 128
+        && data.patientId is string && data.patientId.size() <= 128
+        && data.chiefComplaint is string && data.chiefComplaint.size() <= 4000
+        && data.clinicalEvolution is string && data.clinicalEvolution.size() <= 8000
+        && data.privateNotes is string && data.privateNotes.size() <= 8000
+        && isSafeOptionalString(data, 'recommendations', 4000);
     }
 
     match /medicalRecords/{recordId} {
-      allow read, write: if true;
+      allow get: if isSignedIn() && (resource.data.psychologistId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.psychologistId == request.auth.uid || isBootstrapAdmin());
+      allow create: if isSignedIn()
+        && isValidId(recordId)
+        && isValidMedicalRecordSchema(request.resource.data, recordId)
+        && request.resource.data.psychologistId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(recordId)
+        && isValidMedicalRecordSchema(request.resource.data, recordId)
+        && resource.data.psychologistId == request.auth.uid
+        && request.resource.data.psychologistId == resource.data.psychologistId
+        && request.resource.data.patientId == resource.data.patientId
+        && request.resource.data.id == resource.data.id;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 10. /psychologicalRecords/{recordId} (CFP Full Clinical Record)
+    // =========================================================================
+    function isValidPsychologicalRecordSchema(data, recordId) {
+      let allowedKeys = [
+        'id', 'patientId', 'professionalId', 'createdAt', 'updatedAt',
+        'status', 'closureDate', 'closureReason', 'identification',
+        'isMinor', 'legalGuardian', 'emergencyContact', 'professional',
+        'initialDemand', 'history', 'initialAssessment', 'therapeuticPlan',
+        'consents', 'sessions', 'milestones', 'attachments', 'auditLogs',
+        'isEncrypted', 'encryptionAlgorithm', 'retentionUntil'
+      ];
+      return data.keys().hasAll([
+          'id', 'patientId', 'professionalId', 'createdAt', 'updatedAt',
+          'status', 'isEncrypted', 'encryptionAlgorithm', 'retentionUntil'
+        ])
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == recordId
+        && data.status in ['active', 'paused', 'discharged', 'abandoned', 'referred']
+        && data.isEncrypted is bool
+        && data.encryptionAlgorithm is string && data.encryptionAlgorithm.size() <= 80
+        && isSafeOptionalString(data, 'closureReason', 1000);
     }
 
     match /psychologicalRecords/{recordId} {
-      allow read, write: if true;
+      allow get: if isSignedIn() && (resource.data.professionalId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.professionalId == request.auth.uid || isBootstrapAdmin());
+      allow create: if isSignedIn()
+        && isValidId(recordId)
+        && isValidPsychologicalRecordSchema(request.resource.data, recordId)
+        && request.resource.data.professionalId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(recordId)
+        && isValidPsychologicalRecordSchema(request.resource.data, recordId)
+        && resource.data.professionalId == request.auth.uid
+        && request.resource.data.professionalId == resource.data.professionalId
+        && request.resource.data.patientId == resource.data.patientId
+        && request.resource.data.id == resource.data.id;
+      allow delete: if false;
     }
 
-    match /messages/{messageId} {
-      allow read, write: if true;
+    // =========================================================================
+    // 11. /clinicalForms/{formId}
+    // =========================================================================
+    function isValidClinicalFormSchema(data, formId) {
+      let allowedKeys = [
+        'id', 'professionalId', 'professionalName', 'title', 'description',
+        'category', 'status', 'isAnonymous', 'allowMultipleSubmissions',
+        'periodicity', 'questions', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(['id', 'professionalId', 'title', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == formId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 150
+        && data.status in ['draft', 'published']
+        && isSafeOptionalString(data, 'description', 2000)
+        && isSafeOptionalList(data, 'questions', 80);
     }
 
     match /clinicalForms/{formId} {
-      allow read, write: if true;
+      allow get: if resource.data.status == 'published'
+        || (isSignedIn() && (resource.data.professionalId == request.auth.uid || isAdmin()));
+      allow list: if resource.data.status == 'published'
+        || (isSignedIn() && (resource.data.professionalId == request.auth.uid || isBootstrapAdmin()));
+      allow create: if isSignedIn()
+        && isValidId(formId)
+        && isValidClinicalFormSchema(request.resource.data, formId)
+        && request.resource.data.professionalId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(formId)
+        && isValidClinicalFormSchema(request.resource.data, formId)
+        && resource.data.professionalId == request.auth.uid
+        && request.resource.data.professionalId == resource.data.professionalId
+        && request.resource.data.id == resource.data.id;
+      allow delete: if isSignedIn() && (resource.data.professionalId == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================================
+    // 12. /formDispatches/{dispatchId}
+    // =========================================================================
+    function isValidDispatchSchema(data, dispatchId) {
+      let allowedKeys = [
+        'id', 'formId', 'formTitle', 'professionalId', 'patientId',
+        'patientName', 'patientEmail', 'sentAt', 'deadline',
+        'status', 'submissionCount', 'lastSubmittedAt', 'shareToken'
+      ];
+      return data.keys().hasAll(['id', 'formId', 'professionalId', 'patientId', 'sentAt', 'status', 'shareToken'])
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == dispatchId
+        && data.status in ['pending', 'completed', 'expired']
+        && data.shareToken is string && data.shareToken.size() <= 128;
     }
 
     match /formDispatches/{dispatchId} {
-      allow read, write: if true;
+      allow get: if isSignedIn() && (
+        resource.data.professionalId == request.auth.uid
+        || resource.data.patientId == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.professionalId == request.auth.uid
+        || resource.data.patientId == request.auth.uid
+        || isBootstrapAdmin()
+      );
+      allow create: if isSignedIn()
+        && isValidId(dispatchId)
+        && isValidDispatchSchema(request.resource.data, dispatchId)
+        && request.resource.data.professionalId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(dispatchId)
+        && isValidDispatchSchema(request.resource.data, dispatchId)
+        && (
+          (
+            resource.data.professionalId == request.auth.uid
+            && request.resource.data.professionalId == resource.data.professionalId
+          )
+          || (
+            resource.data.patientId == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'submissionCount', 'lastSubmittedAt'])
+          )
+        );
+      allow delete: if isSignedIn() && (resource.data.professionalId == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================================
+    // 13. /formSubmissions/{submissionId} (Encrypted Only - No Plaintext Answers)
+    // =========================================================================
+    function isValidSubmissionSchema(data, submissionId) {
+      let allowedKeys = [
+        'id', 'formId', 'formTitle', 'dispatchId', 'professionalId',
+        'patientId', 'submittedByUid', 'patientName', 'patientEmail',
+        'submittedAt', 'encryptedPayload', 'isReadByProfessional',
+        'readAt', 'notesFromProfessional'
+      ];
+      return data.keys().hasAll([
+          'id', 'formId', 'professionalId', 'patientId',
+          'submittedByUid', 'submittedAt', 'encryptedPayload', 'isReadByProfessional'
+        ])
+        && data.keys().hasOnly(allowedKeys)
+        && !('answers' in data)
+        && data.id == submissionId
+        && data.encryptedPayload is string
+        && data.encryptedPayload.size() >= 10
+        && data.encryptedPayload.size() <= 100000
+        && data.isReadByProfessional is bool
+        && isSafeOptionalString(data, 'notesFromProfessional', 2000);
     }
 
     match /formSubmissions/{submissionId} {
-      allow read, write: if true;
+      allow get: if isSignedIn() && (
+        resource.data.professionalId == request.auth.uid
+        || resource.data.submittedByUid == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.professionalId == request.auth.uid
+        || resource.data.submittedByUid == request.auth.uid
+        || isBootstrapAdmin()
+      );
+      allow create: if isSignedIn()
+        && isValidId(submissionId)
+        && isValidSubmissionSchema(request.resource.data, submissionId)
+        && request.resource.data.submittedByUid == request.auth.uid
+        && request.resource.data.isReadByProfessional == false;
+      allow update: if isSignedIn()
+        && isValidId(submissionId)
+        && isValidSubmissionSchema(request.resource.data, submissionId)
+        && resource.data.professionalId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isReadByProfessional', 'readAt', 'notesFromProfessional']);
+      allow delete: if false;
     }
 
-    match /test/{testId} {
-      allow read, write: if true;
+    // =========================================================================
+    // 14. /messages/{messageId} (Immutable Session Chat)
+    // =========================================================================
+    match /messages/{messageId} {
+      allow get: if isSignedIn() && (
+        resource.data.senderId == request.auth.uid
+        || get(/databases/$(database)/documents/appointments/$(resource.data.appointmentId)).data.patientId == request.auth.uid
+        || get(/databases/$(database)/documents/appointments/$(resource.data.appointmentId)).data.psychologistId == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isSignedIn();
+      allow create: if isSignedIn()
+        && isValidId(messageId)
+        && request.resource.data.keys().hasAll(['id', 'appointmentId', 'senderId', 'senderName', 'senderRole', 'text', 'timestamp'])
+        && request.resource.data.keys().hasOnly(['id', 'appointmentId', 'senderId', 'senderName', 'senderRole', 'text', 'timestamp'])
+        && request.resource.data.id == messageId
+        && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() >= 1
+        && request.resource.data.text.size() <= 1500
+        && request.resource.data.timestamp is string;
+      allow update, delete: if false;
     }
 
-    match /contactInquiries/{inquiryId} {
-      allow read, write: if true;
+    // =========================================================================
+    // 15. /callSessions/{appointmentId} & ICE Candidates (WebRTC Signaling)
+    // =========================================================================
+    match /callSessions/{appointmentId} {
+      allow get: if isSignedIn() && (
+        get(/databases/$(database)/documents/appointments/$(appointmentId)).data.psychologistId == request.auth.uid
+        || get(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId == request.auth.uid
+      );
+      allow list: if false;
+      allow create, update: if isSignedIn()
+        && isValidId(appointmentId)
+        && request.resource.data.keys().hasAll(['appointmentId', 'psychologistId', 'patientId', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['appointmentId', 'psychologistId', 'patientId', 'offer', 'answer', 'updatedAt'])
+        && request.resource.data.appointmentId == appointmentId
+        && (request.resource.data.psychologistId == request.auth.uid || request.resource.data.patientId == request.auth.uid)
+        && (
+          get(/databases/$(database)/documents/appointments/$(appointmentId)).data.psychologistId == request.auth.uid
+          || get(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId == request.auth.uid
+        );
+      allow delete: if false;
+
+      match /offerCandidates/{candidateId} {
+        allow get: if isSignedIn() && (
+          get(/databases/$(database)/documents/appointments/$(appointmentId)).data.psychologistId == request.auth.uid
+          || get(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId == request.auth.uid
+        );
+        allow list: if isSignedIn();
+        allow create: if isSignedIn() && (
+          get(/databases/$(database)/documents/appointments/$(appointmentId)).data.psychologistId == request.auth.uid
+          || get(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId == request.auth.uid
+        );
+        allow update, delete: if false;
+      }
+
+      match /answerCandidates/{candidateId} {
+        allow get: if isSignedIn() && (
+          get(/databases/$(database)/documents/appointments/$(appointmentId)).data.psychologistId == request.auth.uid
+          || get(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId == request.auth.uid
+        );
+        allow list: if isSignedIn();
+        allow create: if isSignedIn() && (
+          get(/databases/$(database)/documents/appointments/$(appointmentId)).data.psychologistId == request.auth.uid
+          || get(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId == request.auth.uid
+        );
+        allow update, delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // 16. /patientInvites/{inviteId}
+    // =========================================================================
+    match /patientInvites/{inviteId} {
+      allow get: if isSignedIn() && (
+        resource.data.professionalId == request.auth.uid
+        || resource.data.patientId == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.professionalId == request.auth.uid
+        || resource.data.patientId == request.auth.uid
+        || isBootstrapAdmin()
+      );
+      allow create: if isSignedIn()
+        && isValidId(inviteId)
+        && request.resource.data.keys().hasAll(['id', 'professionalId', 'professionalName', 'patientId', 'patientName', 'message', 'profileLink', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['id', 'professionalId', 'professionalName', 'patientId', 'patientName', 'message', 'proposedDate', 'proposedTime', 'profileLink', 'status', 'createdAt'])
+        && request.resource.data.id == inviteId
+        && request.resource.data.professionalId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.message is string && request.resource.data.message.size() <= 2000;
+      allow update: if isSignedIn()
+        && isValidId(inviteId)
+        && (resource.data.patientId == request.auth.uid || resource.data.professionalId == request.auth.uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status in ['pending', 'accepted', 'declined'];
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 17. /clinicUnits/{unitId}
+    // =========================================================================
+    function isValidClinicUnitSchema(data, unitId) {
+      let allowedKeys = [
+        'id', 'cnpj', 'tradeName', 'legalName', 'cnesNumber',
+        'technicalLeadName', 'technicalLeadCrp', 'landlinePhone',
+        'receptionWhatsapp', 'institutionalEmail', 'photos', 'zipCode',
+        'street', 'number', 'complement', 'neighborhood', 'city', 'state',
+        'coordinates', 'operatingHours', 'accessibilityItems', 'serviceTypes',
+        'guestWifiName', 'guestWifiNote', 'createdByUserId', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll([
+          'id', 'cnpj', 'tradeName', 'legalName', 'technicalLeadName',
+          'technicalLeadCrp', 'zipCode', 'street', 'number', 'city', 'state',
+          'createdByUserId', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == unitId
+        && data.tradeName is string && data.tradeName.size() >= 1 && data.tradeName.size() <= 150
+        && data.legalName is string && data.legalName.size() >= 1 && data.legalName.size() <= 200
+        && isSafeOptionalList(data, 'photos', 20)
+        && isSafeOptionalString(data, 'guestWifiName', 80)
+        && isSafeOptionalString(data, 'guestWifiNote', 300);
     }
 
     match /clinicUnits/{unitId} {
-      allow read, write: if true;
+      allow get, list: if true;
+      allow create: if isSignedIn()
+        && isValidId(unitId)
+        && isValidClinicUnitSchema(request.resource.data, unitId)
+        && request.resource.data.createdByUserId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(unitId)
+        && isValidClinicUnitSchema(request.resource.data, unitId)
+        && (resource.data.createdByUserId == request.auth.uid || isAdmin())
+        && request.resource.data.createdByUserId == resource.data.createdByUserId
+        && request.resource.data.id == resource.data.id;
+      allow delete: if isSignedIn() && (resource.data.createdByUserId == request.auth.uid || isAdmin());
     }
 
+    // =========================================================================
+    // 18. /clinicCheckins/{checkinId}
+    // =========================================================================
+    match /clinicCheckins/{checkinId} {
+      allow get: if isSignedIn() && (
+        resource.data.unitOwnerId == request.auth.uid
+        || resource.data.patientId == request.auth.uid
+        || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.unitOwnerId == request.auth.uid
+        || resource.data.patientId == request.auth.uid
+        || isBootstrapAdmin()
+      );
+      allow create: if isValidId(checkinId)
+        && request.resource.data.keys().hasAll(['id', 'unitId', 'unitTradeName', 'patientName', 'targetProfessionalName', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['id', 'unitId', 'unitOwnerId', 'unitTradeName', 'patientId', 'patientName', 'patientPhone', 'targetProfessionalName', 'createdAt'])
+        && request.resource.data.id == checkinId
+        && request.resource.data.patientName is string && request.resource.data.patientName.size() >= 1 && request.resource.data.patientName.size() <= 120
+        && (!('patientId' in request.resource.data) || (isSignedIn() && request.resource.data.patientId == request.auth.uid))
+        && isSafeOptionalString(request.resource.data, 'patientPhone', 30);
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 19. /moodEntries/{entryId} (Patient Private Mood Journal)
+    // =========================================================================
+    function isValidMoodEntrySchema(data, entryId) {
+      let allowedKeys = [
+        'id', 'patientId', 'date', 'timestamp', 'mood',
+        'energy', 'feelings', 'factors', 'note', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll(['id', 'patientId', 'date', 'timestamp', 'mood', 'energy', 'feelings', 'factors', 'createdAt'])
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == entryId
+        && data.mood is int && data.mood >= 1 && data.mood <= 5
+        && data.energy is int && data.energy >= 1 && data.energy <= 5
+        && data.feelings is list && data.feelings.size() <= 30
+        && data.factors is list && data.factors.size() <= 30
+        && isSafeOptionalString(data, 'note', 2000);
+    }
+
+    match /moodEntries/{entryId} {
+      allow get, list: if isSignedIn() && resource.data.patientId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(entryId)
+        && isValidMoodEntrySchema(request.resource.data, entryId)
+        && request.resource.data.patientId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(entryId)
+        && isValidMoodEntrySchema(request.resource.data, entryId)
+        && resource.data.patientId == request.auth.uid
+        && request.resource.data.patientId == resource.data.patientId
+        && request.resource.data.id == resource.data.id;
+      allow delete: if isSignedIn() && resource.data.patientId == request.auth.uid;
+    }
+
+    // =========================================================================
+    // 20. /testimonials/{testimonialId}
+    // =========================================================================
     match /testimonials/{testimonialId} {
-      allow read, write: if true;
+      allow get, list: if true;
+      allow create: if isSignedIn()
+        && isValidId(testimonialId)
+        && request.resource.data.keys().hasAll(['id', 'professionalId', 'patientId', 'patientName', 'rating', 'comment', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['id', 'professionalId', 'patientId', 'patientName', 'isAnonymousInitials', 'rating', 'comment', 'careType', 'createdAt'])
+        && request.resource.data.id == testimonialId
+        && request.resource.data.patientId == request.auth.uid
+        && request.resource.data.rating is number && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+        && request.resource.data.comment is string && request.resource.data.comment.size() >= 1 && request.resource.data.comment.size() <= 1500;
+      allow update: if false;
+      allow delete: if isSignedIn() && (resource.data.patientId == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================================
+    // 21. /contactInquiries/{inquiryId} (Public Write-Once Support Form)
+    // =========================================================================
+    match /contactInquiries/{inquiryId} {
+      allow get, update, delete: if isAdmin();
+      allow list: if isBootstrapAdmin();
+      allow create: if isValidId(inquiryId)
+        && request.resource.data.keys().hasAll(['id', 'name', 'email', 'subject', 'message', 'protocol', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['id', 'name', 'email', 'phone', 'subject', 'message', 'protocol', 'status', 'createdAt', 'firestoreTimestamp'])
+        && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 120
+        && request.resource.data.email is string && request.resource.data.email.size() >= 3 && request.resource.data.email.size() <= 150
+        && request.resource.data.subject is string && request.resource.data.subject.size() >= 1 && request.resource.data.subject.size() <= 120
+        && request.resource.data.message is string && request.resource.data.message.size() >= 1 && request.resource.data.message.size() <= 3000
+        && request.resource.data.status == 'pending';
     }
   }
 }
-
-

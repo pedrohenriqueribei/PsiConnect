@@ -134,8 +134,7 @@ export const ContactUs: React.FC<ContactUsProps> = ({
           createdAt: result.createdAt
         });
       }
-    } catch (err) {
-      console.error('Error submitting contact form:', err);
+    } catch {
       setErrors({
         message: 'Houve uma falha ao enviar sua mensagem. Por favor, tente novamente.'
       });

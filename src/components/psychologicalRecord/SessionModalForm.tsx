@@ -8,6 +8,7 @@ import {
   ViolenceRiskLevel,
   IdentifiedRisks,
 } from '../../types/psychologicalRecord';
+import { getLocalDateYYYYMMDD } from '../../utils/dateUtils';
 import {
   X,
   AlertTriangle,
@@ -44,7 +45,7 @@ export const SessionModalForm: React.FC<SessionModalFormProps> = ({
 }) => {
   const isEditing = !!initialSession;
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalDateYYYYMMDD();
 
   // Form states
   const [date, setDate] = useState(initialSession?.date || todayStr);

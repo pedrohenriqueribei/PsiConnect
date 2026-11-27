@@ -19,7 +19,7 @@ import {
 } from '../services/clinicMapService';
 import { buildNinePhotoGallery } from '../data/professionalGalleryPresets';
 import { maskCEP } from '../utils/maskUtils';
-import { formatDateBR } from '../utils/dateUtils';
+import { formatDateBR, addLocalDaysYYYYMMDD } from '../utils/dateUtils';
 import { ClinicMapView } from './clinicUnit/ClinicMapView';
 import { BookingModal } from './BookingModal';
 import {
@@ -133,7 +133,7 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
       const d = new Date();
       d.setDate(d.getDate() + i + 1);
       return {
-        dateStr: d.toISOString().split('T')[0],
+        dateStr: addLocalDaysYYYYMMDD(i + 1),
         dayOfWeek: d.getDay(),
         dayName: d.toLocaleDateString('pt-BR', { weekday: 'short' }),
         dateFormatted: d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }),
@@ -176,11 +176,14 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
       setIsLoadingProf(false);
     } else {
       setIsLoadingProf(true);
-      storage.fetchUserByIdFromFirestore(professionalId).then(fetched => {
-        if (!active) return;
-        setProfessional(fetched);
-        setIsLoadingProf(false);
-      });
+      storage
+        .fetchPublicProfessionalById(professionalId)
+        .then(pub => pub || (currentUser ? storage.fetchUserByIdFromFirestore(professionalId) : null))
+        .then(fetched => {
+          if (!active) return;
+          setProfessional(fetched);
+          setIsLoadingProf(false);
+        });
     }
 
     storage.fetchTestimonialsByProfessional(professionalId).then(list => {

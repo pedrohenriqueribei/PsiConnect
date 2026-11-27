@@ -27,6 +27,7 @@ import { PsychologicalRecord } from '../types/psychologicalRecord';
 import { psychologicalRecordStorage } from '../services/psychologicalRecordStorage';
 import { clinicalFormStorage } from '../services/clinicalFormStorage';
 import { maskPhone, formatDateBR } from '../utils/maskUtils';
+import { getLocalDateYYYYMMDD } from '../utils/dateUtils';
 import {
   getRecommendedPatientsForProfessional,
   PROFESSIONAL_AFFINITY_TAGS,
@@ -69,6 +70,7 @@ import {
   PauseCircle,
   UserCheck,
   Eye,
+  AlertCircle,
 } from 'lucide-react';
 
 interface PsychologistDashboardProps {
@@ -508,7 +510,7 @@ export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
   };
 
   // KPIs
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalDateYYYYMMDD();
   const todayApts = appointments.filter(a => a.date === todayStr && a.status === 'scheduled');
   const uniquePatients = new Set(appointments.map(a => a.patientId)).size;
   const userSlots = user ? storage.getAvailabilitySlots(user.id) : [];
@@ -574,6 +576,29 @@ export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+      {(user?.verificationStatus === 'pending' || user?.verificationStatus === 'rejected') && (
+        <div
+          className={`rounded-2xl border p-4 flex items-start gap-3 text-xs ${
+            user.verificationStatus === 'rejected'
+              ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200'
+              : 'bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+          }`}
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <p className="font-bold">
+              {user.verificationStatus === 'rejected'
+                ? 'Validação do registro profissional pendente de revisão'
+                : 'Registro profissional em verificação administrativa'}
+            </p>
+            <p className="opacity-90">
+              {user.verificationStatus === 'rejected'
+                ? user.verificationRejectionReason || 'Revise seus dados de registro (CRP/formação) no perfil para nova análise.'
+                : 'Seu perfil profissional será publicado no catálogo público após a aprovação do CRP/registro pela administração.'}
+            </p>
+          </div>
+        </div>
+      )}
       {/* Welcome Banner */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 md:p-8 shadow-xs flex flex-col xl:flex-row items-start xl:items-center justify-between gap-6 transition-colors duration-200 min-w-0 max-w-full overflow-hidden">
         <div className="flex items-center gap-4 min-w-0">

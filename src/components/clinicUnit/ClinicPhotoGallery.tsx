@@ -3,6 +3,7 @@ import { ClinicUnitPhoto } from '../../types/clinicUnit';
 import { processClinicPhotoFile } from '../../utils/imageUtils';
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { SAMPLE_CLINIC_PHOTOS } from '../../services/clinicUnitStorage';
+import { uploadMediaToStorage } from '../../services/firebase';
 import {
   Image as ImageIcon,
   Plus,
@@ -34,7 +35,8 @@ import {
   CheckCircle2,
   Play,
   Pause,
-  Info
+  Info,
+  AlertCircle
 } from 'lucide-react';
 
 interface ClinicPhotoGalleryProps {
@@ -98,12 +100,25 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
   const [isCover, setIsCover] = useState(false);
   const [isProcessingUpload, setIsProcessingUpload] = useState(false);
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
+  const [errorToast, setErrorToast] = useState<string | null>(null);
+  const [confirmDeletePhotoId, setConfirmDeletePhotoId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const showToast = (msg: string) => {
+    setErrorToast(null);
     setFeedbackToast(msg);
     setTimeout(() => setFeedbackToast(null), 3500);
   };
+
+  const showError = (msg: string) => {
+    setErrorToast(msg);
+    setTimeout(() => setErrorToast(null), 5000);
+  };
+
+  const safeUnitFolder = (unitName || 'shared')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '_')
+    .slice(0, 32) || 'shared';
 
   // Keyboard navigation for Lightbox
   useEffect(() => {
@@ -164,24 +179,28 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
     return true;
   });
 
-  // Upload handler with quality image compression
+  // Upload handler with quality image compression and Firebase Storage persistence
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
     setIsProcessingUpload(true);
+    setErrorToast(null);
     try {
       if (files.length === 1) {
         const dataUrl = await processClinicPhotoFile(files[0], 1400, 0.88);
-        setNewPhotoUrl(dataUrl);
+        const photoId = `photo_${Date.now()}`;
+        const downloadUrl = await uploadMediaToStorage(`clinicUnits/${safeUnitFolder}/${photoId}.jpg`, dataUrl);
+        setNewPhotoUrl(downloadUrl);
       } else if (onUpdatePhotos) {
-        // Multi-file upload batch
         const newBatch: ClinicUnitPhoto[] = [];
         for (let i = 0; i < files.length; i++) {
           const dataUrl = await processClinicPhotoFile(files[i], 1400, 0.88);
+          const photoId = `photo_${Date.now()}_${i}`;
+          const downloadUrl = await uploadMediaToStorage(`clinicUnits/${safeUnitFolder}/${photoId}.jpg`, dataUrl);
           newBatch.push({
-            id: `photo_${Date.now()}_${i}`,
-            url: dataUrl,
+            id: photoId,
+            url: downloadUrl,
             category: newPhotoCategory,
             label: files[i].name.replace(/\.[^/.]+$/, ''),
             highlightTag: newPhotoTag || undefined,
@@ -190,12 +209,11 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
           });
         }
         onUpdatePhotos([...photos, ...newBatch]);
-        showToast(`${newBatch.length} fotos importadas com sucesso!`);
+        showToast(`${newBatch.length} fotos enviadas e salvas com sucesso!`);
         setIsAddModalOpen(false);
       }
-    } catch (err) {
-      console.error('Erro ao processar imagem:', err);
-      alert('Erro ao carregar imagem. Verifique se o formato é JPG ou PNG.');
+    } catch {
+      showError('Erro ao enviar imagem. Verifique se o formato é JPG ou PNG e tente novamente.');
     } finally {
       setIsProcessingUpload(false);
     }
@@ -232,11 +250,21 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
     showToast('Foto adicionada com sucesso à galeria da unidade!');
   };
 
-  const handleCameraCapture = (dataUrl: string) => {
-    setNewPhotoUrl(dataUrl);
+  const handleCameraCapture = async (dataUrl: string) => {
     setIsCameraOpen(false);
-    setIsAddModalOpen(true);
-    showToast('Foto capturada pela câmera! Preencha a legenda e salve.');
+    setIsProcessingUpload(true);
+    setErrorToast(null);
+    try {
+      const photoId = `cam_${Date.now()}`;
+      const downloadUrl = await uploadMediaToStorage(`clinicUnits/${safeUnitFolder}/${photoId}.jpg`, dataUrl);
+      setNewPhotoUrl(downloadUrl);
+      setIsAddModalOpen(true);
+      showToast('Foto capturada e enviada! Preencha a legenda e salve.');
+    } catch {
+      showError('Não foi possível enviar a foto capturada pela câmera.');
+    } finally {
+      setIsProcessingUpload(false);
+    }
   };
 
   const handleToggleCover = (photoId: string) => {
@@ -251,14 +279,17 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
 
   const handleDeletePhoto = (photoId: string) => {
     if (!onUpdatePhotos || readOnly) return;
-    const confirmed = window.confirm('Deseja realmente remover esta foto da galeria da unidade?');
-    if (!confirmed) return;
+    setConfirmDeletePhotoId(photoId);
+  };
 
-    let updated = photos.filter(p => p.id !== photoId);
+  const confirmDeletePhoto = () => {
+    if (!onUpdatePhotos || !confirmDeletePhotoId) return;
+    let updated = photos.filter(p => p.id !== confirmDeletePhotoId);
     if (updated.length > 0 && !updated.some(p => p.isCover)) {
       updated[0] = { ...updated[0], isCover: true };
     }
     onUpdatePhotos(updated);
+    setConfirmDeletePhotoId(null);
     showToast('Foto removida com sucesso.');
     if (selectedPhotoIndex !== null) {
       setSelectedPhotoIndex(null);
@@ -378,6 +409,22 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
         <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/80 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 text-xs rounded-2xl flex items-center gap-2.5 shadow-sm animate-in fade-in duration-200">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span className="font-semibold">{feedbackToast}</span>
+        </div>
+      )}
+
+      {errorToast && (
+        <div className="p-3.5 bg-rose-50 dark:bg-rose-950/80 border border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200 text-xs rounded-2xl flex items-center justify-between gap-2.5 shadow-sm animate-in fade-in duration-200">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span className="font-semibold">{errorToast}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorToast(null)}
+            className="text-rose-700 dark:text-rose-300 hover:underline font-bold"
+          >
+            Fechar
+          </button>
         </div>
       )}
 
@@ -1649,7 +1696,7 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
                       src={newPhotoUrl}
                       alt="Prévia"
                       className="w-full h-full object-cover"
-                      onError={() => alert('URL de imagem inválida ou inacessível')}
+                      onError={() => showError('URL de imagem inválida ou inacessível.')}
                     />
                     <div className="absolute bottom-2 left-2 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-xs text-[10px] text-white">
                       Prévia da Foto
@@ -1699,6 +1746,39 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
         onClose={() => setIsCameraOpen(false)}
         onCapture={handleCameraCapture}
       />
+
+      {/* Inline Delete Photo Confirmation Modal */}
+      {confirmDeletePhotoId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 max-w-sm w-full shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">Remover foto da galeria?</h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Esta ação removerá a imagem da galeria da unidade clínica.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeletePhotoId(null)}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 rounded-xl hover:bg-slate-200"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeletePhoto}
+                className="px-3.5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl"
+              >
+                Confirmar Remoção
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

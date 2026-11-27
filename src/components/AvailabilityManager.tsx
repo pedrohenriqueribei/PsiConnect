@@ -18,7 +18,7 @@ import {
   AlertCircle,
   Timer
 } from 'lucide-react';
-import { formatDateBR } from '../utils/dateUtils';
+import { formatDateBR, getLocalDateYYYYMMDD, addLocalDaysYYYYMMDD } from '../utils/dateUtils';
 
 interface DurationShortcut {
   label: string;
@@ -147,21 +147,17 @@ export const AvailabilityManager: React.FC = () => {
   // Filter existing slots
   const [slotTypeFilter, setSlotTypeFilter] = useState<'all' | 'social' | 'regular'>('all');
 
-  // Today formatted as YYYY-MM-DD
-  const todayStr = new Date().toISOString().split('T')[0];
+  // Today formatted as local YYYY-MM-DD
+  const todayStr = getLocalDateYYYYMMDD();
 
-  // Helper to add days
-  const addDaysToToday = (days: number): string => {
-    const d = new Date();
-    d.setDate(d.getDate() + days);
-    return d.toISOString().split('T')[0];
-  };
+  // Helper to add days in local calendar
+  const addDaysToToday = (days: number): string => addLocalDaysYYYYMMDD(days);
 
-  // Helper for end of current month
+  // Helper for end of current month in local calendar
   const getEndOfCurrentMonth = (): string => {
     const d = new Date();
     const lastDay = new Date(d.getFullYear(), d.getMonth() + 1, 0);
-    return lastDay.toISOString().split('T')[0];
+    return getLocalDateYYYYMMDD(lastDay);
   };
 
   // --- Duration & Shift State ---

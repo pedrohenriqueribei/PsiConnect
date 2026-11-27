@@ -169,7 +169,7 @@ export const PatientFormList: React.FC<PatientFormListProps> = ({
           <div className="space-y-3">
             {submissions.map((sub, idx) => {
               const subDate = new Date(sub.submittedAt);
-              const scoreAnswer = sub.answers.find(a => a.questionType === 'likert_scale');
+              const scoreAnswer = (sub.answers || []).find(a => a.questionType === 'likert_scale');
 
               return (
                 <div
@@ -196,7 +196,7 @@ export const PatientFormList: React.FC<PatientFormListProps> = ({
                         {subDate.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
                       </span>
                       <span>·</span>
-                      <span>{sub.answers.length} perguntas</span>
+                      <span>{(sub.answers || []).length} perguntas</span>
                     </p>
                   </div>
 
@@ -274,7 +274,7 @@ export const PatientFormList: React.FC<PatientFormListProps> = ({
               </div>
 
               <div className="space-y-3">
-                {viewingSubmission.answers.map((ans, idx) => (
+                {(viewingSubmission.answers || []).map((ans, idx) => (
                   <div key={idx} className="p-3 bg-slate-50 dark:bg-slate-800/60 rounded-xl space-y-1">
                     <span className="text-xs font-bold text-slate-800 dark:text-slate-200 block">
                       {idx + 1}. {ans.questionTitle}

@@ -62,7 +62,6 @@ export const CameraCaptureModal: React.FC<CameraCaptureModalProps> = ({
       }
       setIsLoading(false);
     } catch (err: any) {
-      console.warn('Erro ao acessar a câmera:', err);
       setIsLoading(false);
       if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
         setCameraError('Permissão de acesso à câmera negada. Habilite a câmera nas permissões do navegador.');

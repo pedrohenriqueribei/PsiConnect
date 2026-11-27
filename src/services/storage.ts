@@ -1,5 +1,7 @@
 import {
   User,
+  UserRole,
+  ProfessionalType,
   AvailabilitySlot,
   Appointment,
   MedicalRecord,
@@ -7,6 +9,11 @@ import {
   PatientMatchingProfile,
   ProfessionalMatchingProfile,
   PatientTestimonial,
+  PublicProfessional,
+  MatchingProfile,
+  PatientInvite,
+  ClinicCheckin,
+  isProfessionalRole,
 } from '../types';
 import { db, auth, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
 import {
@@ -20,7 +27,8 @@ import {
   onSnapshot,
   query,
   where,
-  Unsubscribe
+  runTransaction,
+  Unsubscribe,
 } from 'firebase/firestore';
 
 const STORAGE_KEYS = {
@@ -47,20 +55,117 @@ const REMOVED_DEMO_USER_IDS = new Set([
   'pat_eduardo',
 ]);
 
+function sanitizeUserForSession(user: User): User {
+  const copy = { ...user } as User & { passwordHash?: unknown };
+  delete copy.passwordHash;
+  return copy;
+}
+
+function buildPublicProfessionalPayload(user: User): PublicProfessional | null {
+  if (!isProfessionalRole(user.role)) return null;
+  const profType: ProfessionalType = (user.professionalType ||
+    (user.role === 'pastor' || user.role === 'therapist' || user.role === 'psychoanalyst'
+      ? user.role
+      : 'psychologist')) as ProfessionalType;
+  const publicRole = (user.role === 'patient' ? profType : user.role) as Exclude<UserRole, 'patient'>;
+
+  return stripUndefinedDeep({
+    id: user.id,
+    name: user.name,
+    role: publicRole,
+    professionalType: profType,
+    careCategory: user.careCategory || (profType === 'pastor' ? 'biblical' : 'therapy'),
+    crp: user.crp,
+    registrationNumber: user.registrationNumber,
+    ministryOrChurch: user.ministryOrChurch,
+    bio: user.bio,
+    hourlyRate: user.hourlyRate,
+    sessionDuration: user.sessionDuration,
+    approaches: user.approaches,
+    formations: user.formations,
+    specializations: user.specializations,
+    clinicalTags: user.clinicalTags,
+    avatar: user.avatar,
+    city: user.city,
+    state: user.state,
+    defaultMeetingType: user.defaultMeetingType,
+    externalMeetingUrl: user.externalMeetingUrl,
+    professionalProfile: user.professionalProfile,
+    isAcceptingNewPatients: user.isAcceptingNewPatients,
+    clinicUnitId: user.clinicUnitId,
+    galleryPhotos: user.galleryPhotos,
+    professionalReferences: user.professionalReferences,
+    onlineTools: user.onlineTools,
+    customOnlineTools: user.customOnlineTools,
+    inPersonLocation: user.inPersonLocation,
+    verifiedAt: user.verifiedAt,
+    joinedAt: user.joinedAt,
+  });
+}
+
+function mapPublicProfessionalToUser(pub: PublicProfessional): User {
+  return {
+    id: pub.id,
+    name: pub.name,
+    email: '',
+    role: pub.role,
+    professionalType: pub.professionalType,
+    careCategory: pub.careCategory,
+    crp: pub.crp,
+    registrationNumber: pub.registrationNumber,
+    ministryOrChurch: pub.ministryOrChurch,
+    bio: pub.bio,
+    hourlyRate: pub.hourlyRate,
+    sessionDuration: pub.sessionDuration,
+    approaches: pub.approaches,
+    formations: pub.formations,
+    specializations: pub.specializations,
+    clinicalTags: pub.clinicalTags,
+    avatar: pub.avatar,
+    city: pub.city,
+    state: pub.state,
+    defaultMeetingType: pub.defaultMeetingType,
+    externalMeetingUrl: pub.externalMeetingUrl,
+    professionalProfile: pub.professionalProfile,
+    isAcceptingNewPatients: pub.isAcceptingNewPatients,
+    clinicUnitId: pub.clinicUnitId,
+    galleryPhotos: pub.galleryPhotos,
+    professionalReferences: pub.professionalReferences,
+    onlineTools: pub.onlineTools,
+    customOnlineTools: pub.customOnlineTools,
+    inPersonLocation: pub.inPersonLocation,
+    verifiedAt: pub.verifiedAt,
+    joinedAt: pub.joinedAt,
+    verificationStatus: 'approved',
+  };
+}
+
+function getInitialsLabel(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'Paciente';
+  if (parts.length === 1) return `${parts[0].charAt(0).toUpperCase()}.`;
+  return `${parts[0]} ${parts[parts.length - 1].charAt(0).toUpperCase()}.`;
+}
+
 class StorageService {
   private usersCache: User[] = [];
+  private publicProfessionalsCache: PublicProfessional[] = [];
+  private matchingProfilesCache: MatchingProfile[] = [];
   private slotsCache: AvailabilitySlot[] = [];
   private appointmentsCache: Appointment[] = [];
   private recordsCache: MedicalRecord[] = [];
   private messagesCache: ChatMessage[] = [];
   private testimonialsCache: PatientTestimonial[] = [];
+  private invitesCache: PatientInvite[] = [];
+  private checkinsCache: ClinicCheckin[] = [];
 
   private listeners: Set<() => void> = new Set();
-  private isInitialized = false;
+  private publicUnsubs: Unsubscribe[] = [];
+  private authUnsubs: Unsubscribe[] = [];
+  private activeAuthUid: string | null = null;
   private usersLoaded = false;
 
   constructor() {
-    // Clear legacy localStorage data stores and any removed demo session
     try {
       localStorage.removeItem(STORAGE_KEYS.USERS);
       localStorage.removeItem(STORAGE_KEYS.SLOTS);
@@ -70,87 +175,251 @@ class StorageService {
 
       const storedUser = localStorage.getItem(STORAGE_KEYS.CURRENT_USER);
       if (storedUser) {
-        const parsed = JSON.parse(storedUser) as Partial<User>;
+        const parsed = JSON.parse(storedUser) as Partial<User> & { passwordHash?: unknown };
         if (!parsed?.id || REMOVED_DEMO_USER_IDS.has(parsed.id)) {
           localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
+        } else if ('passwordHash' in parsed) {
+          delete parsed.passwordHash;
+          localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(parsed));
         }
       }
-    } catch {}
+    } catch {
+      // ignore storage availability errors
+    }
 
-    // Initialize real-time synchronization with Firestore database
-    this.initFirestoreSync();
+    // Only public PII-free catalog listeners are active before login
+    this.initPublicCatalogSync();
   }
 
-  private initFirestoreSync(): void {
+  private initPublicCatalogSync(): void {
     try {
-      // 1. Users real-time listener
-      onSnapshot(collection(db, 'users'), (snapshot) => {
-        const list: User[] = [];
-        snapshot.forEach((d) => list.push(d.data() as User));
-        this.usersCache = list;
-        this.usersLoaded = true;
-        this.notifyListeners();
-      }, (err) => console.warn('Users listener:', err));
+      this.publicUnsubs.push(
+        onSnapshot(
+          collection(db, 'publicProfessionals'),
+          snapshot => {
+            const list: PublicProfessional[] = [];
+            snapshot.forEach(d => list.push(d.data() as PublicProfessional));
+            this.publicProfessionalsCache = list;
+            this.notifyListeners();
+          },
+          () => {
+            // Non-blocking fallback when public catalog is offline
+          }
+        )
+      );
 
-      // 2. Slots real-time listener
-      onSnapshot(collection(db, 'slots'), (snapshot) => {
-        const list: AvailabilitySlot[] = [];
-        snapshot.forEach((d) => list.push(d.data() as AvailabilitySlot));
-        this.slotsCache = list;
-        this.notifyListeners();
-      }, (err) => console.warn('Slots listener:', err));
+      this.publicUnsubs.push(
+        onSnapshot(
+          collection(db, 'slots'),
+          snapshot => {
+            const list: AvailabilitySlot[] = [];
+            snapshot.forEach(d => list.push(d.data() as AvailabilitySlot));
+            this.slotsCache = list;
+            this.notifyListeners();
+          },
+          () => {}
+        )
+      );
 
-      // 3. Appointments real-time listener
-      onSnapshot(collection(db, 'appointments'), (snapshot) => {
-        const list: Appointment[] = [];
-        snapshot.forEach((d) => list.push(d.data() as Appointment));
-        this.appointmentsCache = list;
-        this.notifyListeners();
-      }, (err) => console.warn('Appointments listener:', err));
-
-      // 4. Medical records real-time listener
-      onSnapshot(collection(db, 'medicalRecords'), (snapshot) => {
-        const list: MedicalRecord[] = [];
-        snapshot.forEach((d) => list.push(d.data() as MedicalRecord));
-        this.recordsCache = list;
-        this.notifyListeners();
-      }, (err) => console.warn('MedicalRecords listener:', err));
-
-      // 5. Messages real-time listener
-      onSnapshot(collection(db, 'messages'), (snapshot) => {
-        const list: ChatMessage[] = [];
-        snapshot.forEach((d) => list.push(d.data() as ChatMessage));
-        this.messagesCache = list;
-        this.notifyListeners();
-      }, (err) => console.warn('Messages listener:', err));
-
-      // 6. Patient Testimonials real-time listener
-      onSnapshot(collection(db, 'testimonials'), (snapshot) => {
-        const list: PatientTestimonial[] = [];
-        snapshot.forEach((d) => list.push(d.data() as PatientTestimonial));
-        this.testimonialsCache = list;
-        this.notifyListeners();
-      }, (err) => console.warn('Testimonials listener:', err));
-
-      this.isInitialized = true;
-    } catch (err) {
-      console.warn('Failed to initialize Firestore sync in storage:', err);
+      this.publicUnsubs.push(
+        onSnapshot(
+          collection(db, 'testimonials'),
+          snapshot => {
+            const list: PatientTestimonial[] = [];
+            snapshot.forEach(d => list.push(d.data() as PatientTestimonial));
+            this.testimonialsCache = list;
+            this.notifyListeners();
+          },
+          () => {}
+        )
+      );
+    } catch {
+      // Ignore boot sync errors in offline mode
     }
   }
 
+  /**
+   * Starts strictly scoped Firestore listeners for the authenticated user.
+   */
+  public startAuthSync(uid: string, role: UserRole, isAdmin = false): void {
+    if (this.activeAuthUid === uid && this.authUnsubs.length > 0) {
+      return;
+    }
+    this.stopAuthSync();
+    this.activeAuthUid = uid;
+
+    const isProf = isProfessionalRole(role);
+
+    // 1. User's own document (or all users only for verified admin)
+    if (isAdmin) {
+      this.authUnsubs.push(
+        onSnapshot(
+          collection(db, 'users'),
+          snapshot => {
+            const list: User[] = [];
+            snapshot.forEach(d => list.push(sanitizeUserForSession(d.data() as User)));
+            this.usersCache = list;
+            this.usersLoaded = true;
+            this.notifyListeners();
+          },
+          err => handleFirestoreError(err, OperationType.LIST, 'users')
+        )
+      );
+    } else {
+      this.authUnsubs.push(
+        onSnapshot(
+          doc(db, 'users', uid),
+          snap => {
+            if (snap.exists()) {
+              const userObj = sanitizeUserForSession(snap.data() as User);
+              this.usersCache = [userObj, ...this.usersCache.filter(u => u.id !== userObj.id)];
+              this.usersLoaded = true;
+              this.notifyListeners();
+            }
+          },
+          err => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+        )
+      );
+    }
+
+    // 2. Scoped Appointments
+    const aptQuery = isAdmin
+      ? collection(db, 'appointments')
+      : isProf
+      ? query(collection(db, 'appointments'), where('psychologistId', '==', uid))
+      : query(collection(db, 'appointments'), where('patientId', '==', uid));
+
+    this.authUnsubs.push(
+      onSnapshot(
+        aptQuery,
+        snapshot => {
+          const list: Appointment[] = [];
+          snapshot.forEach(d => list.push(d.data() as Appointment));
+          this.appointmentsCache = list;
+          this.notifyListeners();
+        },
+        err => handleFirestoreError(err, OperationType.LIST, 'appointments')
+      )
+    );
+
+    // 3. Medical Records (only for professionals / admin — CFP confidentiality)
+    if (isProf || isAdmin) {
+      const recQuery = isAdmin
+        ? collection(db, 'medicalRecords')
+        : query(collection(db, 'medicalRecords'), where('psychologistId', '==', uid));
+
+      this.authUnsubs.push(
+        onSnapshot(
+          recQuery,
+          snapshot => {
+            const list: MedicalRecord[] = [];
+            snapshot.forEach(d => list.push(d.data() as MedicalRecord));
+            this.recordsCache = list;
+            this.notifyListeners();
+          },
+          err => handleFirestoreError(err, OperationType.LIST, 'medicalRecords')
+        )
+      );
+
+      // Anonymized matching profiles (no email/phone)
+      this.authUnsubs.push(
+        onSnapshot(
+          collection(db, 'matchingProfiles'),
+          snapshot => {
+            const list: MatchingProfile[] = [];
+            snapshot.forEach(d => list.push(d.data() as MatchingProfile));
+            this.matchingProfilesCache = list;
+            this.notifyListeners();
+          },
+          err => handleFirestoreError(err, OperationType.LIST, 'matchingProfiles')
+        )
+      );
+
+      // Professional's clinic check-ins (scoped to units owned by this professional unless admin)
+      const checkinQuery = isAdmin
+        ? collection(db, 'clinicCheckins')
+        : query(collection(db, 'clinicCheckins'), where('unitOwnerId', '==', uid));
+      this.authUnsubs.push(
+        onSnapshot(
+          checkinQuery,
+          snapshot => {
+            const list: ClinicCheckin[] = [];
+            snapshot.forEach(d => list.push(d.data() as ClinicCheckin));
+            this.checkinsCache = list;
+            this.notifyListeners();
+          },
+          () => {}
+        )
+      );
+    } else {
+      // Patient's own matching profile
+      this.authUnsubs.push(
+        onSnapshot(
+          doc(db, 'matchingProfiles', uid),
+          snap => {
+            if (snap.exists()) {
+              const mp = snap.data() as MatchingProfile;
+              this.matchingProfilesCache = [mp];
+              this.notifyListeners();
+            }
+          },
+          () => {}
+        )
+      );
+    }
+
+    // 4. Scoped Patient Invites
+    const inviteQuery = isAdmin
+      ? collection(db, 'patientInvites')
+      : isProf
+      ? query(collection(db, 'patientInvites'), where('professionalId', '==', uid))
+      : query(collection(db, 'patientInvites'), where('patientId', '==', uid));
+
+    this.authUnsubs.push(
+      onSnapshot(
+        inviteQuery,
+        snapshot => {
+          const list: PatientInvite[] = [];
+          snapshot.forEach(d => list.push(d.data() as PatientInvite));
+          this.invitesCache = list;
+          this.notifyListeners();
+        },
+        err => handleFirestoreError(err, OperationType.LIST, 'patientInvites')
+      )
+    );
+  }
+
+  public stopAuthSync(): void {
+    this.authUnsubs.forEach(u => {
+      try {
+        u();
+      } catch {
+        // ignore unsubscribe errors
+      }
+    });
+    this.authUnsubs = [];
+    this.activeAuthUid = null;
+    this.usersCache = [];
+    this.matchingProfilesCache = [];
+    this.appointmentsCache = [];
+    this.recordsCache = [];
+    this.messagesCache = [];
+    this.invitesCache = [];
+    this.checkinsCache = [];
+    this.usersLoaded = false;
+    this.notifyListeners();
+  }
+
   private notifyListeners(): void {
-    this.listeners.forEach((cb) => {
+    this.listeners.forEach(cb => {
       try {
         cb();
-      } catch (e) {
-        console.error('Error in storage listener callback:', e);
+      } catch {
+        // ignore isolated subscriber errors
       }
     });
   }
 
-  /**
-   * Subscribe to database updates.
-   */
   subscribe(callback: () => void): () => void {
     this.listeners.add(callback);
     return () => {
@@ -168,133 +437,188 @@ class StorageService {
   }
 
   getUserById(uid: string): User | undefined {
-    return this.usersCache.find(u => u.id === uid);
-  }
-
-  async fetchUsersFromFirestore(): Promise<User[]> {
-    try {
-      const snapshot = await getDocs(collection(db, 'users'));
-      const list: User[] = [];
-      snapshot.forEach((d) => list.push(d.data() as User));
-      this.usersCache = list;
-      this.usersLoaded = true;
-      this.notifyListeners();
-      return list;
-    } catch (err) {
-      console.warn('Erro ao buscar usuários no Firestore:', err);
-      return this.usersCache;
-    }
+    const privateUser = this.usersCache.find(u => u.id === uid);
+    if (privateUser) return privateUser;
+    const pub = this.publicProfessionalsCache.find(p => p.id === uid);
+    return pub ? mapPublicProfessionalToUser(pub) : undefined;
   }
 
   async fetchUserByIdFromFirestore(uid: string): Promise<User | null> {
-    const cached = this.usersCache.find(u => u.id === uid);
-    if (cached) return cached;
+    const cachedPrivate = this.usersCache.find(u => u.id === uid);
+    if (cachedPrivate) return cachedPrivate;
     try {
       const snap = await getDoc(doc(db, 'users', uid));
       if (snap.exists()) {
-        const user = snap.data() as User;
+        const user = sanitizeUserForSession(snap.data() as User);
         this.usersCache = [user, ...this.usersCache.filter(u => u.id !== user.id)];
+        this.usersLoaded = true;
         this.notifyListeners();
         return user;
       }
       return null;
-    } catch (err) {
-      console.warn('Erro ao buscar usuário por ID no Firestore:', err);
+    } catch {
       return null;
     }
   }
 
-  async fetchUserByEmailFromFirestore(email: string): Promise<User | null> {
-    const normalized = email.trim().toLowerCase();
-    const cached = this.usersCache.find(u => u.email.toLowerCase() === normalized);
-    if (cached) return cached;
-    const users = this.usersLoaded ? this.usersCache : await this.fetchUsersFromFirestore();
-    return users.find(u => u.email.toLowerCase() === normalized) || null;
+  async fetchPublicProfessionalById(uid: string): Promise<User | null> {
+    const cached = this.publicProfessionalsCache.find(p => p.id === uid);
+    if (cached) return mapPublicProfessionalToUser(cached);
+    try {
+      const snap = await getDoc(doc(db, 'publicProfessionals', uid));
+      if (snap.exists()) {
+        const pub = snap.data() as PublicProfessional;
+        this.publicProfessionalsCache = [pub, ...this.publicProfessionalsCache.filter(p => p.id !== pub.id)];
+        this.notifyListeners();
+        return mapPublicProfessionalToUser(pub);
+      }
+      return null;
+    } catch {
+      return null;
+    }
   }
 
   async saveUserToFirestore(user: User): Promise<void> {
-    const path = `users/${user.id}`;
+    const sanitized = sanitizeUserForSession(user);
+    const path = `users/${sanitized.id}`;
     try {
-      const cleanData = stripUndefinedDeep(user);
-      await setDoc(doc(db, 'users', user.id), cleanData);
-      this.usersCache = [user, ...this.usersCache.filter((u) => u.id !== user.id)];
+      const cleanData = stripUndefinedDeep(sanitized);
+      await setDoc(doc(db, 'users', sanitized.id), cleanData, { merge: true });
+      this.usersCache = [sanitized, ...this.usersCache.filter(u => u.id !== sanitized.id)];
+
+      // Sync PII-free public profile when professional is active
+      if (isProfessionalRole(sanitized.role)) {
+        const pub = buildPublicProfessionalPayload(sanitized);
+        if (pub) {
+          await setDoc(doc(db, 'publicProfessionals', sanitized.id), pub, { merge: true });
+          this.publicProfessionalsCache = [pub, ...this.publicProfessionalsCache.filter(p => p.id !== pub.id)];
+        }
+      }
+
+      // Sync anonymized matching profile if patient completed onboarding
+      if (sanitized.role === 'patient' && sanitized.patientProfile) {
+        const mp: MatchingProfile = {
+          id: sanitized.id,
+          patientId: sanitized.id,
+          displayInitials: getInitialsLabel(sanitized.name),
+          patientProfile: sanitized.patientProfile,
+          updatedAt: sanitized.patientProfile.completedAt || new Date().toISOString(),
+        };
+        await setDoc(doc(db, 'matchingProfiles', sanitized.id), stripUndefinedDeep(mp), { merge: true });
+      }
+
       this.notifyListeners();
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
     }
   }
 
-  async saveUserAsync(newUser: Omit<User, 'id' | 'joinedAt'>): Promise<{ success: boolean; user?: User; error?: string }> {
-    const existing = await this.fetchUserByEmailFromFirestore(newUser.email);
-    if (existing) {
-      return { success: false, error: 'Já existe uma conta cadastrada com este e-mail.' };
-    }
-
-    const createdUser: User = {
-      ...newUser,
-      id: 'usr_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6),
-      joinedAt: new Date().toISOString(),
-    };
-
-    await this.saveUserToFirestore(createdUser);
-    return { success: true, user: createdUser };
-  }
-
-  saveUser(newUser: Omit<User, 'id' | 'joinedAt'>): { success: boolean; user?: User; error?: string } {
-    const users = this.getUsers();
-    const existing = users.find(u => u.email.toLowerCase() === newUser.email.toLowerCase());
-    if (existing) {
-      return { success: false, error: 'Já existe uma conta cadastrada com este e-mail.' };
-    }
-
-    const createdUser: User = {
-      ...newUser,
-      id: 'usr_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6),
-      joinedAt: new Date().toISOString(),
-    };
-
-    this.usersCache = [createdUser, ...this.usersCache.filter(u => u.id !== createdUser.id)];
-    this.notifyListeners();
-
-    // Persist directly to Firestore database
-    this.saveUserToFirestore(createdUser).catch((err) => {
-      console.error('Error saving user to Firestore:', err);
-    });
-
-    return { success: true, user: createdUser };
-  }
-
   updateUser(updated: User): void {
-    const existsInCache = this.usersCache.some(u => u.id === updated.id);
+    const sanitized = sanitizeUserForSession(updated);
+    const existsInCache = this.usersCache.some(u => u.id === sanitized.id);
     this.usersCache = existsInCache
-      ? this.usersCache.map(u => (u.id === updated.id ? updated : u))
-      : [updated, ...this.usersCache];
+      ? this.usersCache.map(u => (u.id === sanitized.id ? sanitized : u))
+      : [sanitized, ...this.usersCache];
     this.notifyListeners();
 
     const currentUser = this.getCurrentUser();
-    if (currentUser && currentUser.id === updated.id) {
-      this.setCurrentUser(updated);
+    if (currentUser && currentUser.id === sanitized.id) {
+      this.setCurrentUser(sanitized);
     }
 
-    // Direct write to Firestore database
-    const path = `users/${updated.id}`;
-    const cleanData = stripUndefinedDeep(updated);
-    setDoc(doc(db, 'users', updated.id), cleanData, { merge: true }).catch(error => {
+    const path = `users/${sanitized.id}`;
+    const cleanData = stripUndefinedDeep(sanitized);
+    setDoc(doc(db, 'users', sanitized.id), cleanData, { merge: true }).catch(error => {
       handleFirestoreError(error, OperationType.UPDATE, path);
     });
+
+    if (isProfessionalRole(sanitized.role)) {
+      const pub = buildPublicProfessionalPayload(sanitized);
+      if (pub) {
+        this.publicProfessionalsCache = [pub, ...this.publicProfessionalsCache.filter(p => p.id !== pub.id)];
+        setDoc(doc(db, 'publicProfessionals', sanitized.id), pub, { merge: true }).catch(error => {
+          handleFirestoreError(error, OperationType.WRITE, `publicProfessionals/${sanitized.id}`);
+        });
+      }
+    }
+
+    if (sanitized.role === 'patient' && sanitized.patientProfile) {
+      const mp: MatchingProfile = {
+        id: sanitized.id,
+        patientId: sanitized.id,
+        displayInitials: getInitialsLabel(sanitized.name),
+        patientProfile: sanitized.patientProfile,
+        updatedAt: sanitized.patientProfile.completedAt || new Date().toISOString(),
+      };
+      setDoc(doc(db, 'matchingProfiles', sanitized.id), stripUndefinedDeep(mp), { merge: true }).catch(error => {
+        handleFirestoreError(error, OperationType.WRITE, `matchingProfiles/${sanitized.id}`);
+      });
+    }
   }
 
-  findUserByEmail(email: string): User | undefined {
-    return this.getUsers().find(u => u.email.toLowerCase() === email.trim().toLowerCase());
+  /**
+   * Admin-only: fetches pending professional verification requests.
+   */
+  async fetchPendingProfessionalsForAdmin(): Promise<User[]> {
+    try {
+      const q = query(collection(db, 'users'), where('verificationStatus', '==', 'pending'));
+      const snap = await getDocs(q);
+      return snap.docs.map(d => sanitizeUserForSession(d.data() as User));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'users');
+    }
+  }
+
+  /**
+   * Admin-only: approves a pending professional account and publishes public catalog card.
+   */
+  async approveProfessionalVerification(targetUser: User, adminUid: string): Promise<User> {
+    const promotedRole = targetUser.requestedRole || targetUser.professionalType || 'psychologist';
+    const now = new Date().toISOString();
+    const updated: User = sanitizeUserForSession({
+      ...targetUser,
+      role: promotedRole,
+      professionalType: (targetUser.professionalType ||
+        (promotedRole === 'pastor' || promotedRole === 'therapist' || promotedRole === 'psychoanalyst'
+          ? promotedRole
+          : 'psychologist')) as ProfessionalType,
+      careCategory: promotedRole === 'pastor' ? 'biblical' : 'therapy',
+      verificationStatus: 'approved',
+      verifiedAt: now,
+      verifiedBy: adminUid,
+      verificationRejectionReason: undefined,
+    });
+    await setDoc(doc(db, 'users', updated.id), stripUndefinedDeep(updated), { merge: true });
+    const pub = buildPublicProfessionalPayload(updated);
+    if (pub) {
+      await setDoc(doc(db, 'publicProfessionals', updated.id), pub, { merge: true });
+      this.publicProfessionalsCache = [pub, ...this.publicProfessionalsCache.filter(p => p.id !== pub.id)];
+    }
+    this.usersCache = [updated, ...this.usersCache.filter(u => u.id !== updated.id)];
+    this.notifyListeners();
+    return updated;
+  }
+
+  async rejectProfessionalVerification(targetUser: User, adminUid: string, reason: string): Promise<User> {
+    const updated: User = sanitizeUserForSession({
+      ...targetUser,
+      role: 'patient',
+      verificationStatus: 'rejected',
+      verifiedAt: new Date().toISOString(),
+      verifiedBy: adminUid,
+      verificationRejectionReason: reason.trim() || 'Registro profissional não validado.',
+    });
+    await setDoc(doc(db, 'users', updated.id), stripUndefinedDeep(updated), { merge: true });
+    this.usersCache = [updated, ...this.usersCache.filter(u => u.id !== updated.id)];
+    this.notifyListeners();
+    return updated;
   }
 
   getCurrentUser(): User | null {
     try {
       const stored = localStorage.getItem(STORAGE_KEYS.CURRENT_USER);
-      if (!stored) {
-        return null;
-      }
-      const parsed = JSON.parse(stored) as User;
+      if (!stored) return null;
+      const parsed = sanitizeUserForSession(JSON.parse(stored) as User);
       if (!parsed?.id || REMOVED_DEMO_USER_IDS.has(parsed.id)) {
         localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
         return null;
@@ -308,17 +632,21 @@ class StorageService {
   setCurrentUser(user: User | null): void {
     if (user) {
       try {
-        localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(user));
-      } catch {}
+        localStorage.setItem(STORAGE_KEYS.CURRENT_USER, JSON.stringify(sanitizeUserForSession(user)));
+      } catch {
+        // ignore
+      }
     } else {
       try {
         localStorage.removeItem(STORAGE_KEYS.CURRENT_USER);
-      } catch {}
+      } catch {
+        // ignore
+      }
     }
   }
 
   getProfessionals(careCategory?: 'therapy' | 'biblical', professionalType?: string): User[] {
-    let list = this.getUsers().filter(u => u.role !== 'patient');
+    let list = this.publicProfessionalsCache.map(mapPublicProfessionalToUser);
     if (careCategory) {
       list = list.filter(u => u.careCategory === careCategory);
     }
@@ -332,13 +660,50 @@ class StorageService {
     return this.getProfessionals();
   }
 
+  /**
+   * Returns anonymized patient matching profiles merged with patients already bound to this professional's appointments.
+   * Never leaks unrelated patients' emails/phones.
+   */
   getAllPatients(): User[] {
-    return this.getUsers().filter(u => u.role === 'patient');
+    const byId = new Map<string, User>();
+
+    // 1. Patients with appointments linked to the signed-in professional
+    this.appointmentsCache.forEach(apt => {
+      if (!byId.has(apt.patientId)) {
+        byId.set(apt.patientId, {
+          id: apt.patientId,
+          name: apt.patientName,
+          email: apt.patientEmail,
+          phone: apt.patientPhone,
+          role: 'patient',
+          joinedAt: apt.createdAt,
+        });
+      }
+    });
+
+    // 2. Anonymized matching profiles (no email/phone)
+    this.matchingProfilesCache.forEach(mp => {
+      const existing = byId.get(mp.patientId);
+      if (existing) {
+        existing.patientProfile = mp.patientProfile;
+      } else {
+        byId.set(mp.patientId, {
+          id: mp.patientId,
+          name: mp.displayInitials,
+          email: '',
+          role: 'patient',
+          patientProfile: mp.patientProfile,
+          joinedAt: mp.updatedAt,
+        });
+      }
+    });
+
+    return Array.from(byId.values());
   }
 
   savePatientMatchingProfile(patientId: string, profile: PatientMatchingProfile): User | null {
-    const user = this.getUsers().find(u => u.id === patientId);
-    if (!user) return null;
+    const user = this.usersCache.find(u => u.id === patientId) || this.getCurrentUser();
+    if (!user || user.id !== patientId) return null;
     const updatedUser: User = {
       ...user,
       patientProfile: profile,
@@ -348,8 +713,8 @@ class StorageService {
   }
 
   saveProfessionalMatchingProfile(profId: string, profile: ProfessionalMatchingProfile): User | null {
-    const user = this.getUsers().find(u => u.id === profId);
-    if (!user) return null;
+    const user = this.usersCache.find(u => u.id === profId) || this.getCurrentUser();
+    if (!user || user.id !== profId) return null;
     const updatedUser: User = {
       ...user,
       professionalProfile: profile,
@@ -363,8 +728,8 @@ class StorageService {
   }
 
   updateProfessionalAvailabilityStatus(profId: string, isAccepting: boolean): User | null {
-    const user = this.getUsers().find(u => u.id === profId);
-    if (!user) return null;
+    const user = this.usersCache.find(u => u.id === profId) || this.getCurrentUser();
+    if (!user || user.id !== profId) return null;
     const updatedProfile: ProfessionalMatchingProfile = {
       ageGroup: user.professionalProfile?.ageGroup || '36-50',
       affinityTags: user.professionalProfile?.affinityTags || user.clinicalTags || [],
@@ -397,10 +762,7 @@ class StorageService {
     this.notifyListeners();
 
     const path = `slots/${newSlot.id}`;
-    const cleanData = Object.fromEntries(
-      Object.entries(newSlot).filter(([_, v]) => v !== undefined)
-    );
-    setDoc(doc(db, 'slots', newSlot.id), cleanData).catch(err => {
+    setDoc(doc(db, 'slots', newSlot.id), stripUndefinedDeep(newSlot)).catch(err => {
       handleFirestoreError(err, OperationType.CREATE, path);
     });
 
@@ -420,10 +782,7 @@ class StorageService {
       this.slotsCache.push(newSlot);
 
       const path = `slots/${newSlot.id}`;
-      const cleanData = Object.fromEntries(
-        Object.entries(newSlot).filter(([_, v]) => v !== undefined)
-      );
-      setDoc(doc(db, 'slots', newSlot.id), cleanData).catch(err => {
+      setDoc(doc(db, 'slots', newSlot.id), stripUndefinedDeep(newSlot)).catch(err => {
         handleFirestoreError(err, OperationType.CREATE, path);
       });
     });
@@ -468,7 +827,7 @@ class StorageService {
     });
   }
 
-  // --- Agendamentos ---
+  // --- Agendamentos (Atômicos via runTransaction) ---
   getAppointments(userId?: string, role?: 'psychologist' | 'patient'): Appointment[] {
     const all = this.appointmentsCache;
     if (!userId) return all;
@@ -484,29 +843,54 @@ class StorageService {
     return this.getAppointments().find(a => a.id === id);
   }
 
-  createAppointment(apt: Omit<Appointment, 'id' | 'createdAt' | 'status'>): Appointment {
-    const newApt: Appointment = {
+  async createAppointment(apt: Omit<Appointment, 'id' | 'createdAt' | 'status'>): Promise<Appointment> {
+    const now = new Date().toISOString();
+    const newApt: Appointment = stripUndefinedDeep({
       ...apt,
       id: 'apt_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6),
       status: 'scheduled',
-      createdAt: new Date().toISOString(),
-    };
-
-    this.appointmentsCache = [newApt, ...this.appointmentsCache];
-    this.notifyListeners();
-
-    const path = `appointments/${newApt.id}`;
-    const cleanData = Object.fromEntries(
-      Object.entries(newApt).filter(([_, v]) => v !== undefined)
-    );
-    setDoc(doc(db, 'appointments', newApt.id), cleanData).catch(err => {
-      handleFirestoreError(err, OperationType.CREATE, path);
+      createdAt: now,
     });
 
+    const lockId = `${apt.psychologistId}_${apt.date}_${apt.time.replace(/:/g, '-')}`;
+    const lockRef = doc(db, 'appointmentLocks', lockId);
+    const aptRef = doc(db, 'appointments', newApt.id);
+
+    try {
+      await runTransaction(db, async tx => {
+        const lockSnap = await tx.get(lockRef);
+        if (lockSnap.exists()) {
+          const lockData = lockSnap.data() as { status?: string };
+          if (lockData.status && lockData.status !== 'cancelled') {
+            throw new Error('Este horário acabou de ser reservado por outro paciente. Escolha outro horário.');
+          }
+        }
+        tx.set(lockRef, {
+          id: lockId,
+          appointmentId: newApt.id,
+          psychologistId: newApt.psychologistId,
+          patientId: newApt.patientId,
+          date: newApt.date,
+          time: newApt.time,
+          status: 'scheduled',
+          updatedAt: now,
+        });
+        tx.set(aptRef, newApt);
+      });
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('acabou de ser reservado')) {
+        throw err;
+      }
+      handleFirestoreError(err, OperationType.CREATE, `appointments/${newApt.id}`);
+    }
+
+    this.appointmentsCache = [newApt, ...this.appointmentsCache.filter(a => a.id !== newApt.id)];
+    this.notifyListeners();
     return newApt;
   }
 
   updateAppointmentStatus(id: string, status: Appointment['status']): void {
+    const existingApt = this.appointmentsCache.find(a => a.id === id);
     this.appointmentsCache = this.appointmentsCache.map(a =>
       a.id === id ? { ...a, status } : a
     );
@@ -516,6 +900,14 @@ class StorageService {
     updateDoc(doc(db, 'appointments', id), { status }).catch(err => {
       handleFirestoreError(err, OperationType.UPDATE, path);
     });
+
+    if (existingApt) {
+      const lockId = `${existingApt.psychologistId}_${existingApt.date}_${existingApt.time.replace(/:/g, '-')}`;
+      updateDoc(doc(db, 'appointmentLocks', lockId), {
+        status,
+        updatedAt: new Date().toISOString(),
+      }).catch(() => {});
+    }
   }
 
   // --- Prontuário Eletrônico do Paciente (PEP) ---
@@ -549,10 +941,7 @@ class StorageService {
       this.notifyListeners();
 
       const path = `medicalRecords/${updated.id}`;
-      const cleanData = Object.fromEntries(
-        Object.entries(updated).filter(([_, v]) => v !== undefined)
-      );
-      setDoc(doc(db, 'medicalRecords', updated.id), cleanData).catch(err => {
+      setDoc(doc(db, 'medicalRecords', updated.id), stripUndefinedDeep(updated)).catch(err => {
         handleFirestoreError(err, OperationType.UPDATE, path);
       });
       return updated;
@@ -566,29 +955,25 @@ class StorageService {
       this.notifyListeners();
 
       const path = `medicalRecords/${created.id}`;
-      const cleanData = Object.fromEntries(
-        Object.entries(created).filter(([_, v]) => v !== undefined)
-      );
-      setDoc(doc(db, 'medicalRecords', created.id), cleanData).catch(err => {
+      setDoc(doc(db, 'medicalRecords', created.id), stripUndefinedDeep(created)).catch(err => {
         handleFirestoreError(err, OperationType.CREATE, path);
       });
       return created;
     }
   }
 
-  // --- Chat de Consulta em Tempo Real ---
+  // --- Chat de Consulta em Tempo Real (Timestamps ISO para ordenação determinística) ---
   getChatMessages(appointmentId: string): ChatMessage[] {
-    const all = this.messagesCache;
-    return all.filter(m => m.appointmentId === appointmentId);
+    return this.messagesCache
+      .filter(m => m.appointmentId === appointmentId)
+      .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
   }
 
   sendChatMessage(message: Omit<ChatMessage, 'id' | 'timestamp'>): ChatMessage {
-    const now = new Date();
-    const timestamp = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const newMsg: ChatMessage = {
       ...message,
       id: 'msg_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6),
-      timestamp,
+      timestamp: new Date().toISOString(),
     };
     this.messagesCache.push(newMsg);
     this.notifyListeners();
@@ -601,7 +986,6 @@ class StorageService {
     return newMsg;
   }
 
-  // Real-time Firestore Listeners for Chat
   subscribeChat(appointmentId: string, onUpdate: (messages: ChatMessage[]) => void): Unsubscribe {
     const path = 'messages';
     try {
@@ -609,14 +993,10 @@ class StorageService {
       return onSnapshot(
         q,
         snapshot => {
-          if (!snapshot.empty) {
-            const list: ChatMessage[] = [];
-            snapshot.forEach(d => list.push(d.data() as ChatMessage));
-            list.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
-            onUpdate(list);
-          } else {
-            onUpdate(this.getChatMessages(appointmentId));
-          }
+          const list: ChatMessage[] = [];
+          snapshot.forEach(d => list.push(d.data() as ChatMessage));
+          list.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+          onUpdate(list);
         },
         error => {
           handleFirestoreError(error, OperationType.LIST, path);
@@ -628,22 +1008,82 @@ class StorageService {
     }
   }
 
+  // --- Convites de Acolhimento (Firestore) ---
+  getPatientInvitesForPatient(patientId: string): PatientInvite[] {
+    return this.invitesCache
+      .filter(i => i.patientId === patientId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  getPatientInvitesByProfessional(professionalId: string): PatientInvite[] {
+    return this.invitesCache
+      .filter(i => i.professionalId === professionalId)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  async createPatientInvite(input: Omit<PatientInvite, 'id' | 'createdAt' | 'status'>): Promise<PatientInvite> {
+    const invite: PatientInvite = stripUndefinedDeep({
+      ...input,
+      id: 'inv_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6),
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    });
+    this.invitesCache = [invite, ...this.invitesCache];
+    this.notifyListeners();
+
+    try {
+      await setDoc(doc(db, 'patientInvites', invite.id), invite);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `patientInvites/${invite.id}`);
+    }
+    return invite;
+  }
+
+  async updatePatientInviteStatus(inviteId: string, status: PatientInvite['status']): Promise<void> {
+    this.invitesCache = this.invitesCache.map(i => (i.id === inviteId ? { ...i, status } : i));
+    this.notifyListeners();
+    try {
+      await updateDoc(doc(db, 'patientInvites', inviteId), { status });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `patientInvites/${inviteId}`);
+    }
+  }
+
+  // --- Check-ins de Recepção Digital (Firestore) ---
+  getClinicCheckins(unitId?: string): ClinicCheckin[] {
+    const list = unitId ? this.checkinsCache.filter(c => c.unitId === unitId) : this.checkinsCache;
+    return [...list].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }
+
+  async createClinicCheckin(input: Omit<ClinicCheckin, 'id' | 'createdAt'>): Promise<ClinicCheckin> {
+    const checkin: ClinicCheckin = stripUndefinedDeep({
+      ...input,
+      id: 'chk_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6),
+      patientId: auth.currentUser?.uid || input.patientId,
+      createdAt: new Date().toISOString(),
+    });
+    this.checkinsCache = [checkin, ...this.checkinsCache];
+    this.notifyListeners();
+
+    try {
+      await setDoc(doc(db, 'clinicCheckins', checkin.id), checkin);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `clinicCheckins/${checkin.id}`);
+    }
+    return checkin;
+  }
+
   // --- Depoimentos de Pacientes ---
   getTestimonials(professionalId?: string): PatientTestimonial[] {
     const list = professionalId
       ? this.testimonialsCache.filter(t => t.professionalId === professionalId)
       : this.testimonialsCache;
-    return [...list].sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-    );
+    return [...list].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
   async fetchTestimonialsByProfessional(professionalId: string): Promise<PatientTestimonial[]> {
     try {
-      const q = query(
-        collection(db, 'testimonials'),
-        where('professionalId', '==', professionalId)
-      );
+      const q = query(collection(db, 'testimonials'), where('professionalId', '==', professionalId));
       const snapshot = await getDocs(q);
       const fetched: PatientTestimonial[] = [];
       snapshot.forEach(d => fetched.push(d.data() as PatientTestimonial));
@@ -651,15 +1091,12 @@ class StorageService {
       this.testimonialsCache = [...fetched, ...others];
       this.notifyListeners();
       return this.getTestimonials(professionalId);
-    } catch (err) {
-      console.warn('Erro ao buscar depoimentos no Firestore:', err);
+    } catch {
       return this.getTestimonials(professionalId);
     }
   }
 
-  async addTestimonial(
-    data: Omit<PatientTestimonial, 'id' | 'createdAt'>
-  ): Promise<PatientTestimonial> {
+  async addTestimonial(data: Omit<PatientTestimonial, 'id' | 'createdAt'>): Promise<PatientTestimonial> {
     const created: PatientTestimonial = {
       ...data,
       id: 'tst_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6),

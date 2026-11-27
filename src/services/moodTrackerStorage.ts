@@ -1,6 +1,18 @@
 import { MoodEntry, MoodLevel, MoodConfig } from '../types/mood';
+import { getLocalDateYYYYMMDD } from '../utils/dateUtils';
+import { db, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
+import {
+  collection,
+  doc,
+  setDoc,
+  deleteDoc,
+  onSnapshot,
+  query,
+  where,
+  Unsubscribe,
+} from 'firebase/firestore';
 
-const STORAGE_KEY = 'psiconnect_mood_entries_v1';
+const LEGACY_STORAGE_KEY = 'psiconnect_mood_entries_v1';
 
 export const MOOD_LEVELS_CONFIG: Record<MoodLevel, MoodConfig> = {
   5: {
@@ -9,7 +21,7 @@ export const MOOD_LEVELS_CONFIG: Record<MoodLevel, MoodConfig> = {
     sublabel: 'Radiante, motivado e em alta energia',
     emoji: '✨',
     iconName: 'Laugh',
-    color: '#10b981', // emerald-500
+    color: '#10b981',
     bgColor: 'bg-emerald-50 text-emerald-800',
     borderColor: 'border-emerald-300',
     darkBgColor: 'dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
@@ -21,7 +33,7 @@ export const MOOD_LEVELS_CONFIG: Record<MoodLevel, MoodConfig> = {
     sublabel: 'Positivo, tranquilo e equilibrado',
     emoji: '😊',
     iconName: 'Smile',
-    color: '#0284c7', // sky-600
+    color: '#0284c7',
     bgColor: 'bg-sky-50 text-sky-800',
     borderColor: 'border-sky-300',
     darkBgColor: 'dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800',
@@ -33,7 +45,7 @@ export const MOOD_LEVELS_CONFIG: Record<MoodLevel, MoodConfig> = {
     sublabel: 'Estável, dia normal sem grandes oscilações',
     emoji: '😐',
     iconName: 'Meh',
-    color: '#6366f1', // indigo-500
+    color: '#6366f1',
     bgColor: 'bg-slate-100 text-slate-800',
     borderColor: 'border-slate-300',
     darkBgColor: 'dark:bg-slate-800/80 dark:text-slate-200 dark:border-slate-700',
@@ -45,7 +57,7 @@ export const MOOD_LEVELS_CONFIG: Record<MoodLevel, MoodConfig> = {
     sublabel: 'Cansaço, desânimo ou melancolia',
     emoji: '😔',
     iconName: 'Frown',
-    color: '#f59e0b', // amber-500
+    color: '#f59e0b',
     bgColor: 'bg-amber-50 text-amber-800',
     borderColor: 'border-amber-300',
     darkBgColor: 'dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
@@ -57,7 +69,7 @@ export const MOOD_LEVELS_CONFIG: Record<MoodLevel, MoodConfig> = {
     sublabel: 'Ansiedade intensa, angústia ou crise',
     emoji: '🌧️',
     iconName: 'CloudRain',
-    color: '#ef4444', // red-500
+    color: '#ef4444',
     bgColor: 'bg-rose-50 text-rose-800',
     borderColor: 'border-rose-300',
     darkBgColor: 'dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800',
@@ -98,29 +110,49 @@ export const INFLUENCE_FACTORS = [
 type MoodListener = (entries: MoodEntry[]) => void;
 
 class MoodTrackerStorage {
+  private entriesCache: MoodEntry[] = [];
   private listeners: MoodListener[] = [];
+  private unsub: Unsubscribe | null = null;
+  private activeUid: string | null = null;
 
   constructor() {
-    this.init();
+    try {
+      localStorage.removeItem(LEGACY_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
   }
 
-  private init() {
-    try {
-      const existing = localStorage.getItem(STORAGE_KEY);
-      if (existing) {
-        const parsed = JSON.parse(existing) as MoodEntry[];
-        if (Array.isArray(parsed)) {
-          const cleaned = parsed.filter(
-            e => !e.id?.startsWith('mood_seed_') && e.patientId !== 'pat_lucas'
-          );
-          if (cleaned.length !== parsed.length) {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
-          }
-        }
+  public startAuthSync(uid: string): void {
+    if (this.activeUid === uid && this.unsub) return;
+    this.stopAuthSync();
+    this.activeUid = uid;
+
+    const q = query(collection(db, 'moodEntries'), where('patientId', '==', uid));
+    this.unsub = onSnapshot(
+      q,
+      snapshot => {
+        const list: MoodEntry[] = [];
+        snapshot.forEach(d => list.push(d.data() as MoodEntry));
+        this.entriesCache = list;
+        this.notify();
+      },
+      err => handleFirestoreError(err, OperationType.LIST, 'moodEntries')
+    );
+  }
+
+  public stopAuthSync(): void {
+    if (this.unsub) {
+      try {
+        this.unsub();
+      } catch {
+        // ignore
       }
-    } catch (e) {
-      console.warn('LocalStorage not available for mood entries init', e);
+      this.unsub = null;
     }
+    this.activeUid = null;
+    this.entriesCache = [];
+    this.notify();
   }
 
   public subscribe(listener: MoodListener): () => void {
@@ -135,43 +167,29 @@ class MoodTrackerStorage {
     this.listeners.forEach(l => {
       try {
         l(all);
-      } catch (err) {
-        console.error('Error notifying mood listener', err);
+      } catch {
+        // ignore isolated subscriber errors
       }
     });
   }
 
   public getAllEntries(): MoodEntry[] {
-    try {
-      const data = localStorage.getItem(STORAGE_KEY);
-      if (data) {
-        const parsed = JSON.parse(data);
-        if (Array.isArray(parsed)) {
-          return parsed;
-        }
-      }
-    } catch {
-      // fallback
-    }
-    return [];
+    return [...this.entriesCache];
   }
 
   public getEntriesByPatient(patientId: string): MoodEntry[] {
     if (!patientId) return [];
-    const all = this.getAllEntries();
-    return all
+    return this.entriesCache
       .filter(e => e.patientId === patientId)
-      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+      .sort((a, b) => a.date.localeCompare(b.date));
   }
 
   public getEntryForDate(patientId: string, dateStr: string): MoodEntry | undefined {
-    const list = this.getEntriesByPatient(patientId);
-    return list.find(e => e.date === dateStr);
+    return this.getEntriesByPatient(patientId).find(e => e.date === dateStr);
   }
 
   public saveEntry(entry: Omit<MoodEntry, 'id' | 'createdAt'> & { id?: string }): MoodEntry {
-    const all = this.getAllEntries();
-    const existingIndex = all.findIndex(
+    const existingIndex = this.entriesCache.findIndex(
       e => (entry.id && e.id === entry.id) || (e.patientId === entry.patientId && e.date === entry.date)
     );
 
@@ -179,39 +197,37 @@ class MoodTrackerStorage {
     let saved: MoodEntry;
 
     if (existingIndex >= 0) {
-      saved = {
-        ...all[existingIndex],
+      saved = stripUndefinedDeep({
+        ...this.entriesCache[existingIndex],
         ...entry,
         updatedAt: now,
-      };
-      all[existingIndex] = saved;
+      });
+      this.entriesCache = this.entriesCache.map((item, idx) => (idx === existingIndex ? saved : item));
     } else {
-      saved = {
-        id: entry.id || `mood_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      saved = stripUndefinedDeep({
+        id: entry.id || `mood_${entry.patientId}_${entry.date}`,
         createdAt: now,
         ...entry,
-      };
-      all.push(saved);
-    }
-
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
-    } catch (err) {
-      console.error('Failed to save mood entry in localStorage', err);
+      });
+      this.entriesCache = [...this.entriesCache, saved];
     }
 
     this.notify();
+
+    setDoc(doc(db, 'moodEntries', saved.id), saved, { merge: true }).catch(err => {
+      handleFirestoreError(err, OperationType.WRITE, `moodEntries/${saved.id}`);
+    });
+
     return saved;
   }
 
   public deleteEntry(id: string): void {
-    const all = this.getAllEntries().filter(e => e.id !== id);
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(all));
-    } catch (err) {
-      console.error('Failed to delete mood entry', err);
-    }
+    this.entriesCache = this.entriesCache.filter(e => e.id !== id);
     this.notify();
+
+    deleteDoc(doc(db, 'moodEntries', id)).catch(err => {
+      handleFirestoreError(err, OperationType.DELETE, `moodEntries/${id}`);
+    });
   }
 
   public calculateStreak(patientId: string): number {
@@ -220,22 +236,22 @@ class MoodTrackerStorage {
 
     const dates = new Set(entries.map(e => e.date));
     let streak = 0;
-    const checkDate = new Date();
 
-    // Check if recorded today or yesterday
-    const todayStr = checkDate.toISOString().split('T')[0];
-    const yesterdayDate = new Date();
-    yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-    const yesterdayStr = yesterdayDate.toISOString().split('T')[0];
+    const today = new Date();
+    const todayStr = getLocalDateYYYYMMDD(today);
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    const yesterdayStr = getLocalDateYYYYMMDD(yesterday);
 
     if (!dates.has(todayStr) && !dates.has(yesterdayStr)) {
       return 0;
     }
 
-    let current = dates.has(todayStr) ? checkDate : yesterdayDate;
+    const current = dates.has(todayStr)
+      ? new Date(today.getFullYear(), today.getMonth(), today.getDate())
+      : yesterday;
 
     while (true) {
-      const str = current.toISOString().split('T')[0];
+      const str = getLocalDateYYYYMMDD(current);
       if (dates.has(str)) {
         streak++;
         current.setDate(current.getDate() - 1);

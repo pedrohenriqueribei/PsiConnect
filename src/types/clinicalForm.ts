@@ -85,10 +85,11 @@ export interface FormSubmission {
   dispatchId?: string;
   professionalId: string; // Strict owner isolation
   patientId: string;
+  submittedByUid?: string; // Authenticated submitter UID for rule ownership checks even when anonymous
   patientName: string;
   patientEmail?: string;
   submittedAt: string; // Mandatory ISO timestamp of response submission
-  answers: QuestionAnswer[];
+  answers?: QuestionAnswer[]; // Populated in memory after decryption; omitted from Firestore payload
   encryptedPayload?: string; // AES-256-GCM cipher envelope
   isReadByProfessional: boolean;
   readAt?: string;

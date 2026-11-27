@@ -52,8 +52,6 @@ export const ClinicUnitLinkModal: React.FC<ClinicUnitLinkModalProps> = ({
     try {
       await onSelectUnit(unit);
       onClose();
-    } catch (err) {
-      console.error('Erro ao vincular unidade:', err);
     } finally {
       setIsLinking(false);
     }

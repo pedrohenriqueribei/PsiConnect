@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { storage } from '../services/storage';
 import { User, AvailabilitySlot, Appointment, ProfessionalType, PROFESSIONAL_TYPES_CONFIG, isProfessionalAcceptingPatients } from '../types';
+import { addLocalDaysYYYYMMDD } from '../utils/dateUtils';
 import {
   X,
   Calendar,
@@ -50,12 +51,14 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
   const currentProfConfig = PROFESSIONAL_TYPES_CONFIG[pType] || PROFESSIONAL_TYPES_CONFIG.psychologist;
 
-  // Generate next 14 days for selection
+  const sessionDuration = psychologist.sessionDuration ?? 50;
+
+  // Generate next 14 days for selection using local timezone date
   const availableDays = Array.from({ length: 14 }, (_, i) => {
     const d = new Date();
     d.setDate(d.getDate() + i + 1);
     return {
-      dateStr: d.toISOString().split('T')[0],
+      dateStr: addLocalDaysYYYYMMDD(i + 1),
       dayOfWeek: d.getDay(),
       dayName: d.toLocaleDateString('pt-BR', { weekday: 'short' }),
       dateFormatted: d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }),
@@ -109,7 +112,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
   // Find currently selected slot object for social care checks
   const currentSelectedSlot = slots.find(s => s.startTime === selectedTime);
 
-  const handleConfirm = (e: React.FormEvent) => {
+  const handleConfirm = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
@@ -131,37 +134,46 @@ export const BookingModal: React.FC<BookingModalProps> = ({
     setIsSubmitting(true);
 
     const [h, m] = selectedTime.split(':').map(Number);
-    const endMinutes = m + 50;
-    const endH = endMinutes >= 60 ? h + 1 : h;
-    const finalM = endMinutes >= 60 ? endMinutes - 60 : endMinutes;
+    const totalMins = h * 60 + m + sessionDuration;
+    const endH = Math.floor(totalMins / 60) % 24;
+    const finalM = totalMins % 60;
     const endTime = `${endH.toString().padStart(2, '0')}:${finalM.toString().padStart(2, '0')}`;
 
     const careCategory = pType === 'pastor' ? 'biblical' : 'therapy';
 
-    const newApt = storage.createAppointment({
-      psychologistId: psychologist.id,
-      psychologistName: psychologist.name,
-      psychologistAvatar: psychologist.avatar,
-      psychologistCrp: pType === 'psychologist' ? (psychologist.crp || psychologist.registrationNumber) : undefined,
-      professionalType: pType,
-      careCategory,
-      patientId: user.id,
-      patientName: user.name,
-      patientEmail: user.email,
-      patientPhone: user.phone,
-      date: selectedDate,
-      time: selectedTime,
-      endTime,
-      meetingType: psychologist.defaultMeetingType || 'native',
-      meetingUrl: psychologist.externalMeetingUrl,
-      notesFromPatient: patientNotes,
-      isSocial: currentSelectedSlot?.isSocial || false,
-      socialRate: currentSelectedSlot?.isSocial ? currentSelectedSlot.socialRate : undefined,
-    });
+    try {
+      const newApt = await storage.createAppointment({
+        psychologistId: psychologist.id,
+        psychologistName: psychologist.name,
+        psychologistAvatar: psychologist.avatar,
+        psychologistCrp: pType === 'psychologist' ? (psychologist.crp || psychologist.registrationNumber) : undefined,
+        professionalType: pType,
+        careCategory,
+        patientId: user.id,
+        patientName: user.name,
+        patientEmail: user.email,
+        patientPhone: user.phone,
+        date: selectedDate,
+        time: selectedTime,
+        endTime,
+        meetingType: psychologist.defaultMeetingType || 'native',
+        meetingUrl: psychologist.externalMeetingUrl,
+        notesFromPatient: patientNotes,
+        isSocial: currentSelectedSlot?.isSocial || false,
+        socialRate: currentSelectedSlot?.isSocial ? currentSelectedSlot.socialRate : undefined,
+      });
 
-    setIsSubmitting(false);
-    onBookingSuccess(newApt);
-    onClose();
+      setIsSubmitting(false);
+      onBookingSuccess(newApt);
+      onClose();
+    } catch (err) {
+      setIsSubmitting(false);
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível concluir o agendamento. Tente novamente.'
+      );
+    }
   };
 
   const getBadgeIcon = () => {
@@ -266,7 +278,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
           )}
           <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-400 tabular-nums">
             <Clock className="w-3.5 h-3.5 text-slate-400" />
-            <span>Duração: 50 minutos</span>
+            <span>Duração: {sessionDuration} minutos</span>
           </div>
         </div>
 

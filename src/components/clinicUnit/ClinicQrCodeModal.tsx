@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { ClinicUnit } from '../../types/clinicUnit';
-import { generateQrCodeSvg } from '../../utils/qrCodeGenerator';
+import { generateQrCodeDataUrl, generateQrCodeSvg } from '../../utils/qrCodeGenerator';
 import { maskCNPJ, maskPhone } from '../../utils/maskUtils';
 import {
   QrCode,
@@ -35,22 +35,33 @@ export const ClinicQrCodeModal: React.FC<ClinicQrCodeModalProps> = ({
   const [showSimulatedPatientView, setShowSimulatedPatientView] = useState(false);
   const [simulatedPatientName, setSimulatedPatientName] = useState('');
   const [checkinConfirmed, setCheckinConfirmed] = useState(false);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
 
-  if (!isOpen) return null;
-
-  const baseUrl = window.location.origin;
+  const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
   const targetUrl =
     qrType === 'checkin'
       ? `${baseUrl}/#checkin-${unit.id}`
       : `${baseUrl}/#clinica-${unit.id}`;
 
-  const qrSvg = generateQrCodeSvg(targetUrl, {
-    size: 280,
-    margin: 3,
-    darkColor: '#0369a1',
-    lightColor: '#ffffff',
-    includeClinicBadge: true,
-  });
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    generateQrCodeDataUrl(targetUrl, {
+      size: 280,
+      margin: 3,
+      darkColor: '#0369a1',
+      lightColor: '#ffffff',
+    })
+      .then(url => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isOpen, targetUrl]);
+
+  if (!isOpen) return null;
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(targetUrl);
@@ -58,8 +69,14 @@ export const ClinicQrCodeModal: React.FC<ClinicQrCodeModalProps> = ({
     setTimeout(() => setCopiedLink(false), 2500);
   };
 
-  const handleDownloadSvg = () => {
-    const blob = new Blob([qrSvg], { type: 'image/svg+xml;charset=utf-8' });
+  const handleDownloadSvg = async () => {
+    const svgString = await generateQrCodeSvg(targetUrl, {
+      size: 280,
+      margin: 3,
+      darkColor: '#0369a1',
+      lightColor: '#ffffff',
+    });
+    const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -148,14 +165,21 @@ export const ClinicQrCodeModal: React.FC<ClinicQrCodeModalProps> = ({
               </p>
             </div>
 
-            {/* QR Code SVG Display */}
+            {/* QR Code Display */}
             <div className="inline-block p-4 bg-white rounded-2xl shadow-md border border-slate-200/80">
-              <div
-                dangerouslySetInnerHTML={{ __html: qrSvg }}
-                className="w-48 h-48 sm:w-56 sm:h-56 mx-auto cursor-pointer"
-                title="Clique para testar a experiência do paciente"
-                onClick={() => setShowSimulatedPatientView(true)}
-              />
+              {qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt={`QR Code ${unit.tradeName}`}
+                  className="w-48 h-48 sm:w-56 sm:h-56 mx-auto cursor-pointer rounded-xl"
+                  title="Clique para testar a experiência do paciente"
+                  onClick={() => setShowSimulatedPatientView(true)}
+                />
+              ) : (
+                <div className="w-48 h-48 sm:w-56 sm:h-56 mx-auto flex items-center justify-center text-xs text-slate-400">
+                  Gerando QR Code...
+                </div>
+              )}
               <p className="text-[10px] font-mono text-slate-400 mt-2">
                 Código Único: {unit.id.toUpperCase().slice(0, 16)}
               </p>
@@ -335,11 +359,13 @@ export const ClinicQrCodeModal: React.FC<ClinicQrCodeModalProps> = ({
                       <Wifi className="w-3.5 h-3.5 text-sky-600" />
                       <span>Wi-Fi da Sala de Espera</span>
                     </div>
-                    <p className="text-[11px] text-slate-500">
-                      Rede: <code className="font-mono font-bold text-slate-700">Psiconnect_Recepcao</code>
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      Senha: <code className="font-mono font-bold text-slate-700">acolher2026</code>
+                    {unit.guestWifiName && (
+                      <p className="text-[11px] text-slate-500">
+                        Rede: <code className="font-mono font-bold text-slate-700">{unit.guestWifiName}</code>
+                      </p>
+                    )}
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                      {unit.guestWifiNote || 'Solicite os dados de acesso na recepção presencial.'}
                     </p>
                   </div>
 

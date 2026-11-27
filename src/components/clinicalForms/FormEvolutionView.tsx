@@ -48,7 +48,8 @@ export const FormEvolutionView: React.FC<FormEvolutionViewProps> = ({
   // Extract temporal data points for the selected scale question
   const dataPoints = submissions
     .map(sub => {
-      const ans = sub.answers.find(a => a.questionId === selectedScaleQId);
+      const subAnswers = sub.answers || [];
+      const ans = subAnswers.find(a => a.questionId === selectedScaleQId);
       const score =
         typeof ans?.scaleValue === 'number'
           ? ans.scaleValue
@@ -63,7 +64,7 @@ export const FormEvolutionView: React.FC<FormEvolutionViewProps> = ({
         }),
         fullDate: new Date(sub.submittedAt).toLocaleString('pt-BR'),
         score,
-        notes: sub.answers.find(a => a.questionType === 'textarea')?.value as string,
+        notes: subAnswers.find(a => a.questionType === 'textarea')?.value as string,
         isRead: sub.isReadByProfessional,
       };
     })
@@ -365,7 +366,7 @@ export const FormEvolutionView: React.FC<FormEvolutionViewProps> = ({
         {submissions.map((sub, idx) => {
           const isExpanded = expandedSubmissionId === sub.id;
           const subDate = new Date(sub.submittedAt);
-          const scoreAnswer = sub.answers.find(a => a.questionType === 'likert_scale');
+          const scoreAnswer = (sub.answers || []).find(a => a.questionType === 'likert_scale');
           const isUnread = !sub.isReadByProfessional;
 
           return (
@@ -411,7 +412,7 @@ export const FormEvolutionView: React.FC<FormEvolutionViewProps> = ({
                     </div>
 
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      {sub.answers.length} perguntas respondidas por {sub.patientName}
+                      {(sub.answers || []).length} perguntas respondidas por {sub.patientName}
                     </p>
                   </div>
                 </div>
@@ -471,7 +472,7 @@ export const FormEvolutionView: React.FC<FormEvolutionViewProps> = ({
                   </div>
 
                   <div className="space-y-3">
-                    {sub.answers.map((ans, qIdx) => (
+                    {(sub.answers || []).map((ans, qIdx) => (
                       <div
                         key={qIdx}
                         className="p-3.5 rounded-xl border border-slate-100 bg-white space-y-1.5"

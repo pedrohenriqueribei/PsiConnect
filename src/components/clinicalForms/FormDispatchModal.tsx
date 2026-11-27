@@ -3,6 +3,7 @@ import { ClinicalForm, FormDispatch } from '../../types/clinicalForm';
 import { User } from '../../types';
 import { storage } from '../../services/storage';
 import { clinicalFormStorage } from '../../services/clinicalFormStorage';
+import { getLocalDateYYYYMMDD, addLocalDaysYYYYMMDD } from '../../utils/dateUtils';
 import {
   X,
   Send,
@@ -35,8 +36,6 @@ export const FormDispatchModal: React.FC<FormDispatchModalProps> = ({
   initialPatientId,
   onDispatched,
 }) => {
-  if (!isOpen) return null;
-
   const allPatients: User[] = storage.getAllPatients();
   const [selectedPatientId, setSelectedPatientId] = useState<string>(
     initialPatientId || (allPatients.length > 0 ? allPatients[0].id : '')
@@ -44,10 +43,8 @@ export const FormDispatchModal: React.FC<FormDispatchModalProps> = ({
 
   const selectedPatient = allPatients.find(p => p.id === selectedPatientId);
 
-  // Optional deadline (default +5 days)
-  const defaultDeadline = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000)
-    .toISOString()
-    .split('T')[0];
+  // Optional deadline (default +5 days in local timezone)
+  const defaultDeadline = addLocalDaysYYYYMMDD(5);
   const [hasDeadline, setHasDeadline] = useState(true);
   const [deadline, setDeadline] = useState(defaultDeadline);
 
@@ -55,6 +52,8 @@ export const FormDispatchModal: React.FC<FormDispatchModalProps> = ({
   const [createdDispatch, setCreatedDispatch] = useState<FormDispatch | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  if (!isOpen) return null;
 
   const handleDispatch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -189,7 +188,7 @@ export const FormDispatchModal: React.FC<FormDispatchModalProps> = ({
                     <input
                       type="date"
                       value={deadline}
-                      min={new Date().toISOString().split('T')[0]}
+                      min={getLocalDateYYYYMMDD()}
                       onChange={e => setDeadline(e.target.value)}
                       className="px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700 font-medium"
                       required

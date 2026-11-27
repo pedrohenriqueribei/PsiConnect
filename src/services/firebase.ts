@@ -1,6 +1,20 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut as fbSignOut, onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut as fbSignOut,
+  onAuthStateChanged,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  updatePassword,
+  reload,
+  User as FirebaseUser,
+} from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getStorage, ref, uploadBytes, uploadString, getDownloadURL } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 // Initialize Firebase App
@@ -12,6 +26,9 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 // Initialize Auth
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+// Initialize Firebase Storage
+export const firebaseStorage = getStorage(app);
 
 // Error handler types conforming to Firebase skill specifications
 export enum OperationType {
@@ -49,13 +66,14 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
       emailVerified: auth.currentUser?.emailVerified,
       isAnonymous: auth.currentUser?.isAnonymous,
       tenantId: auth.currentUser?.tenantId,
-      providerInfo: auth.currentUser?.providerData?.map(provider => ({
-        providerId: provider.providerId,
-        email: provider.email,
-      })) || []
+      providerInfo:
+        auth.currentUser?.providerData?.map(provider => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
     },
     operationType,
-    path
+    path,
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
@@ -76,6 +94,29 @@ export async function testConnection(): Promise<boolean> {
 
 // Execute connection test
 testConnection();
+
+/**
+ * Uploads an image/media File, Blob, or data: URL to Firebase Storage and returns its HTTPS download URL.
+ * Rejects storing oversized Base64 strings inside Firestore documents.
+ */
+export async function uploadMediaToStorage(storagePath: string, input: File | Blob | string): Promise<string> {
+  const safePath = storagePath.replace(/[^a-zA-Z0-9/_.-]/g, '_');
+  const storageRef = ref(firebaseStorage, safePath);
+
+  if (typeof input === 'string') {
+    if (input.startsWith('https://')) {
+      return input;
+    }
+    if (!input.startsWith('data:')) {
+      throw new Error('Formato de mídia inválido para upload.');
+    }
+    await uploadString(storageRef, input, 'data_url');
+  } else {
+    await uploadBytes(storageRef, input);
+  }
+
+  return getDownloadURL(storageRef);
+}
 
 /**
  * Recursively strips `undefined` properties and array entries from plain objects
@@ -103,5 +144,15 @@ export function stripUndefinedDeep<T>(value: T): T {
   return value;
 }
 
-export { fbSignOut, onAuthStateChanged, signInWithPopup };
+export {
+  fbSignOut,
+  onAuthStateChanged,
+  signInWithPopup,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  updatePassword,
+  reload,
+};
 export type { FirebaseUser };

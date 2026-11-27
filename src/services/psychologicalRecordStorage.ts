@@ -7,57 +7,83 @@ import {
   GeneralAttachment,
   ClinicalMilestone,
 } from '../types/psychologicalRecord';
+import { UserRole, isProfessionalRole } from '../types';
 import { recordSecurity } from './recordSecurity';
+import { getLocalDateYYYYMMDD } from '../utils/dateUtils';
 import { db, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
-import { doc, setDoc, collection, onSnapshot } from 'firebase/firestore';
+import { doc, setDoc, collection, onSnapshot, query, where, Unsubscribe } from 'firebase/firestore';
 
 const STORAGE_KEY = 'psiconnect_psychological_records_v1';
 
 class PsychologicalRecordStorageService {
   private recordsCache: PsychologicalRecord[] = [];
   private listeners: Set<(records: PsychologicalRecord[]) => void> = new Set();
+  private unsub: Unsubscribe | null = null;
+  private activeUid: string | null = null;
 
   constructor() {
-    // Clean up any legacy localStorage data
     try {
       localStorage.removeItem(STORAGE_KEY);
-    } catch {}
-
-    // Initialize real-time sync with Firestore database
-    this.initFirestoreSync();
-  }
-
-  private initFirestoreSync(): void {
-    try {
-      const recordsCol = collection(db, 'psychologicalRecords');
-      onSnapshot(recordsCol, (snapshot) => {
-        const docs: PsychologicalRecord[] = [];
-        snapshot.forEach((d) => {
-          docs.push(d.data() as PsychologicalRecord);
-        });
-        this.recordsCache = docs;
-        this.notifyListeners();
-      }, (error) => {
-        console.warn('Realtime listener error in psychologicalRecords:', error);
-      });
-    } catch (err) {
-      console.warn('Failed to attach psychologicalRecords listener:', err);
+    } catch {
+      // ignore
     }
   }
 
+  /**
+   * Attaches strictly scoped Firestore listener once user is authenticated.
+   */
+  public startAuthSync(uid: string, role: UserRole, isAdmin = false): void {
+    if (this.activeUid === uid && this.unsub) return;
+    this.stopAuthSync();
+    this.activeUid = uid;
+
+    if (!isProfessionalRole(role) && !isAdmin) {
+      // CFP Res. nº 001/2009: Full psychological records are restricted to the attending professional
+      return;
+    }
+
+    const q = isAdmin
+      ? collection(db, 'psychologicalRecords')
+      : query(collection(db, 'psychologicalRecords'), where('professionalId', '==', uid));
+
+    this.unsub = onSnapshot(
+      q,
+      snapshot => {
+        const docs: PsychologicalRecord[] = [];
+        snapshot.forEach(d => docs.push(d.data() as PsychologicalRecord));
+        this.recordsCache = docs;
+        this.notifyListeners();
+      },
+      error => {
+        handleFirestoreError(error, OperationType.LIST, 'psychologicalRecords');
+      }
+    );
+  }
+
+  public stopAuthSync(): void {
+    if (this.unsub) {
+      try {
+        this.unsub();
+      } catch {
+        // ignore
+      }
+      this.unsub = null;
+    }
+    this.activeUid = null;
+    this.recordsCache = [];
+    this.notifyListeners();
+  }
+
   private notifyListeners(): void {
-    this.listeners.forEach((listener) => {
+    this.listeners.forEach(listener => {
       try {
         listener([...this.recordsCache]);
-      } catch (e) {
-        console.error('Error in record listener:', e);
+      } catch {
+        // ignore isolated subscriber errors
       }
     });
   }
 
-  /**
-   * Subscribe to real-time changes in psychological records from Firestore.
-   */
   subscribe(listener: (records: PsychologicalRecord[]) => void): () => void {
     this.listeners.add(listener);
     if (this.recordsCache.length > 0) {
@@ -72,9 +98,6 @@ class PsychologicalRecordStorageService {
     return this.recordsCache;
   }
 
-  /**
-   * Direct write to Firestore database (ai-studio-psiconnect-230ab3cb-014d-48bc-9bc7-a63bde403618)
-   */
   async syncRecordToFirestore(record: PsychologicalRecord): Promise<void> {
     const path = `psychologicalRecords/${record.id}`;
     try {
@@ -102,10 +125,6 @@ class PsychologicalRecordStorageService {
     );
   }
 
-  /**
-   * Creates a new unique psychological record for a patient and professional.
-   * Business Rule: Cada paciente tem UM prontuário por profissional, criado no primeiro atendimento.
-   */
   createRecord(
     recordData: Omit<PsychologicalRecord, 'id' | 'createdAt' | 'updatedAt' | 'auditLogs' | 'retentionUntil'>,
     actor: { id: string; name: string; role: string }
@@ -141,25 +160,17 @@ class PsychologicalRecordStorageService {
       auditLogs: [initialAudit],
       isEncrypted: true,
       encryptionAlgorithm: 'AES-256-GCM',
-      retentionUntil: recordSecurity.calculateRetentionDate(now),
+      retentionUntil: recordSecurity.calculateRetentionDate(getLocalDateYYYYMMDD()),
     };
 
-    // Update memory cache and notify
     this.recordsCache = [newRecord, ...this.recordsCache.filter(r => r.id !== newRecord.id)];
     this.notifyListeners();
 
-    // Persist directly to Firestore
-    this.syncRecordToFirestore(newRecord).catch((err) => {
-      console.error('Failed to persist psychological record to Firestore:', err);
-    });
+    this.syncRecordToFirestore(newRecord).catch(() => {});
 
     return { success: true, record: newRecord };
   }
 
-  /**
-   * Updates identification, demand, history or therapeutic plan in the record.
-   * Logs an audit entry to guarantee trace and compliance.
-   */
   updateRecordData(
     recordId: string,
     updates: Partial<Omit<PsychologicalRecord, 'id' | 'patientId' | 'professionalId' | 'sessions' | 'auditLogs'>>,
@@ -185,21 +196,14 @@ class PsychologicalRecordStorageService {
       auditLogs: [auditEntry, ...current.auditLogs],
     };
 
-    this.recordsCache = this.recordsCache.map(r => r.id === updated.id ? updated : r);
+    this.recordsCache = this.recordsCache.map(r => (r.id === updated.id ? updated : r));
     this.notifyListeners();
 
-    // Write to Firestore
-    this.syncRecordToFirestore(updated).catch(err => {
-      console.error('Failed to update psychological record in Firestore:', err);
-    });
+    this.syncRecordToFirestore(updated).catch(() => {});
 
     return updated;
   }
 
-  /**
-   * Registers a new evolution session inside the psychological record.
-   * Business rule: Cada sessão gera um novo REGISTRO DE EVOLUÇÃO dentro do prontuário.
-   */
   addSessionEvolution(
     recordId: string,
     sessionInput: Omit<EvolutionSession, 'id' | 'sessionNumber' | 'createdAt' | 'updatedAt' | 'versions'>,
@@ -231,27 +235,20 @@ class PsychologicalRecordStorageService {
 
     const updatedRecord: PsychologicalRecord = {
       ...record,
-      sessions: [newSession, ...record.sessions], // Latest on top
+      sessions: [newSession, ...record.sessions],
       updatedAt: now,
       retentionUntil: recordSecurity.calculateRetentionDate(newSession.date),
       auditLogs: [auditEntry, ...record.auditLogs],
     };
 
-    this.recordsCache = this.recordsCache.map(r => r.id === updatedRecord.id ? updatedRecord : r);
+    this.recordsCache = this.recordsCache.map(r => (r.id === updatedRecord.id ? updatedRecord : r));
     this.notifyListeners();
 
-    // Write to Firestore
-    this.syncRecordToFirestore(updatedRecord).catch(err => {
-      console.error('Failed to sync new session to Firestore:', err);
-    });
+    this.syncRecordToFirestore(updatedRecord).catch(() => {});
 
     return { success: true, session: newSession, record: updatedRecord };
   }
 
-  /**
-   * Updates an existing evolution session.
-   * Business rule: Registros NUNCA são apagados; edições geram histórico de versões (data, hora, autor).
-   */
   updateSessionEvolution(
     recordId: string,
     sessionId: string,
@@ -270,7 +267,6 @@ class PsychologicalRecordStorageService {
     const oldSession = record.sessions[sessionIndex];
     const now = new Date().toISOString();
 
-    // Create immutable version snapshot
     const versionSnapshot: SessionVersionHistory = {
       versionNumber: oldSession.versions.length + 1,
       editedAt: now,
@@ -311,20 +307,14 @@ class PsychologicalRecordStorageService {
       auditLogs: [auditEntry, ...record.auditLogs],
     };
 
-    this.recordsCache = this.recordsCache.map(r => r.id === updatedRecord.id ? updatedRecord : r);
+    this.recordsCache = this.recordsCache.map(r => (r.id === updatedRecord.id ? updatedRecord : r));
     this.notifyListeners();
 
-    // Write to Firestore
-    this.syncRecordToFirestore(updatedRecord).catch(err => {
-      console.error('Failed to sync updated session to Firestore:', err);
-    });
+    this.syncRecordToFirestore(updatedRecord).catch(() => {});
 
     return { success: true, session: newSession, record: updatedRecord };
   }
 
-  /**
-   * Updates record status (active, paused, discharged, abandoned, referred).
-   */
   updateRecordStatus(
     recordId: string,
     status: RecordStatus,
@@ -337,7 +327,7 @@ class PsychologicalRecordStorageService {
 
     const current = records[index];
     const now = new Date().toISOString();
-    const closureDate = status !== 'active' && status !== 'paused' ? now.split('T')[0] : undefined;
+    const closureDate = status !== 'active' && status !== 'paused' ? getLocalDateYYYYMMDD() : undefined;
 
     const auditEntry = recordSecurity.createAuditEntry(
       'alteracao_status',
@@ -357,20 +347,14 @@ class PsychologicalRecordStorageService {
       auditLogs: [auditEntry, ...current.auditLogs],
     };
 
-    this.recordsCache = this.recordsCache.map(r => r.id === updated.id ? updated : r);
+    this.recordsCache = this.recordsCache.map(r => (r.id === updated.id ? updated : r));
     this.notifyListeners();
 
-    // Write to Firestore
-    this.syncRecordToFirestore(updated).catch(err => {
-      console.error('Failed to sync record status to Firestore:', err);
-    });
+    this.syncRecordToFirestore(updated).catch(() => {});
 
     return updated;
   }
 
-  /**
-   * Adds an attachment to the psychological record.
-   */
   addAttachment(
     recordId: string,
     attachment: Omit<GeneralAttachment, 'id' | 'uploadedAt'>,
@@ -402,20 +386,14 @@ class PsychologicalRecordStorageService {
       auditLogs: [auditEntry, ...current.auditLogs],
     };
 
-    this.recordsCache = this.recordsCache.map(r => r.id === updated.id ? updated : r);
+    this.recordsCache = this.recordsCache.map(r => (r.id === updated.id ? updated : r));
     this.notifyListeners();
 
-    // Write to Firestore
-    this.syncRecordToFirestore(updated).catch(err => {
-      console.error('Failed to sync attachment to Firestore:', err);
-    });
+    this.syncRecordToFirestore(updated).catch(() => {});
 
     return updated;
   }
 
-  /**
-   * Adds a clinical milestone to the patient's therapeutic journey.
-   */
   addMilestoneToRecord(
     recordId: string,
     milestone: ClinicalMilestone,
@@ -428,7 +406,6 @@ class PsychologicalRecordStorageService {
     const current = records[index];
     const now = new Date().toISOString();
     const existingMilestones = current.milestones || [];
-
     const updatedMilestones = [...existingMilestones, milestone];
 
     const auditEntry = recordSecurity.createAuditEntry(
@@ -444,20 +421,14 @@ class PsychologicalRecordStorageService {
       auditLogs: [auditEntry, ...current.auditLogs],
     };
 
-    this.recordsCache = this.recordsCache.map(r => r.id === updated.id ? updated : r);
+    this.recordsCache = this.recordsCache.map(r => (r.id === updated.id ? updated : r));
     this.notifyListeners();
 
-    // Write to Firestore
-    this.syncRecordToFirestore(updated).catch(err => {
-      console.error('Failed to sync milestone to Firestore:', err);
-    });
+    this.syncRecordToFirestore(updated).catch(() => {});
 
     return updated;
   }
 
-  /**
-   * Logs a view or export event in the immutable audit trail.
-   */
   logAuditAction(
     recordId: string,
     action: AuditLogEntry['action'],
@@ -476,15 +447,11 @@ class PsychologicalRecordStorageService {
       auditLogs: [auditEntry, ...current.auditLogs],
     };
 
-    this.recordsCache = this.recordsCache.map(r => r.id === updated.id ? updated : r);
+    this.recordsCache = this.recordsCache.map(r => (r.id === updated.id ? updated : r));
     this.notifyListeners();
 
-    // Write to Firestore
-    this.syncRecordToFirestore(updated).catch(err => {
-      console.error('Failed to sync audit log to Firestore:', err);
-    });
+    this.syncRecordToFirestore(updated).catch(() => {});
   }
 }
 
 export const psychologicalRecordStorage = new PsychologicalRecordStorageService();
-

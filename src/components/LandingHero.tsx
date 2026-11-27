@@ -2,6 +2,7 @@ import React from 'react';
 import { ContactUs } from './ContactUs';
 import { BrandLogo } from './BrandLogo';
 import brainGlowBadge from '../assets/images/psiconnect_brain_glow_badge_1793757777196.jpg';
+import heroClinicImg from '../assets/images/hero_psychology_clinic_1792608795226.jpg';
 import { 
   Shield, 
   Clock, 
@@ -118,7 +119,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
           {/* Right Image Column */}
           <div className="lg:col-span-5 relative min-h-[320px] lg:min-h-full rounded-2xl overflow-hidden border border-slate-100 shadow-xs">
             <img
-              src="/src/assets/images/hero_psychology_clinic_1792608795226.jpg"
+              src={heroClinicImg}
               alt="Espaço acolhedor para teleatendimentos éticos e aconselhamento"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"

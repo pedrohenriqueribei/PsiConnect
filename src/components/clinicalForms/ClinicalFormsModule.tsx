@@ -94,11 +94,14 @@ export const ClinicalFormsModule: React.FC<ClinicalFormsModuleProps> = ({
 
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+  const [confirmDeleteForm, setConfirmDeleteForm] = useState<ClinicalForm | null>(null);
 
   const unreadCount = clinicalFormStorage.getUnreadSubmissionsCount(professionalId);
 
   // Duplicating a form
   const handleDuplicate = async (formId: string) => {
+    setErrorMsg('');
     try {
       const cloned = await clinicalFormStorage.duplicateForm(
         formId,
@@ -108,29 +111,32 @@ export const ClinicalFormsModule: React.FC<ClinicalFormsModuleProps> = ({
       setFeedbackMsg(`Formulário "${cloned.title}" duplicado como Rascunho com sucesso!`);
       setTimeout(() => setFeedbackMsg(''), 4000);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Erro ao duplicar.');
+      setErrorMsg(err instanceof Error ? err.message : 'Erro ao duplicar.');
     }
   };
 
   // Deleting a form
-  const handleDelete = async (form: ClinicalForm) => {
-    if (
-      window.confirm(
-        `Tem certeza que deseja excluir o formulário "${form.title}"? Esta ação não pode ser desfeita.`
-      )
-    ) {
-      try {
-        await clinicalFormStorage.deleteForm(form.id, professionalId);
-        setFeedbackMsg(`Formulário "${form.title}" excluído.`);
-        setTimeout(() => setFeedbackMsg(''), 3000);
-      } catch (err) {
-        alert(err instanceof Error ? err.message : 'Erro ao excluir.');
-      }
+  const handleDelete = (form: ClinicalForm) => {
+    setConfirmDeleteForm(form);
+  };
+
+  const executeDeleteForm = async () => {
+    if (!confirmDeleteForm) return;
+    const target = confirmDeleteForm;
+    setConfirmDeleteForm(null);
+    setErrorMsg('');
+    try {
+      await clinicalFormStorage.deleteForm(target.id, professionalId);
+      setFeedbackMsg(`Formulário "${target.title}" excluído.`);
+      setTimeout(() => setFeedbackMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erro ao excluir.');
     }
   };
 
   // Instantiate template
   const handleInstantiateTemplate = async (tmpl: FormTemplatePreset) => {
+    setErrorMsg('');
     try {
       const newForm: ClinicalForm = {
         id: 'form_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6),
@@ -156,7 +162,7 @@ export const ClinicalFormsModule: React.FC<ClinicalFormsModuleProps> = ({
       setFeedbackMsg(`Modelo "${newForm.title}" adicionado aos seus formulários!`);
       setTimeout(() => setFeedbackMsg(''), 4000);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Erro ao carregar modelo.');
+      setErrorMsg(err instanceof Error ? err.message : 'Erro ao carregar modelo.');
     }
   };
 
@@ -243,6 +249,22 @@ export const ClinicalFormsModule: React.FC<ClinicalFormsModuleProps> = ({
         <div className="p-4 text-xs font-medium text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center gap-2 shadow-2xs animate-in fade-in">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{feedbackMsg}</span>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="p-4 text-xs font-medium text-rose-900 bg-rose-50 border border-rose-200 rounded-2xl flex items-center justify-between gap-2 shadow-2xs animate-in fade-in">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{errorMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMsg('')}
+            className="text-rose-700 hover:underline font-bold"
+          >
+            Fechar
+          </button>
         </div>
       )}
 
@@ -786,6 +808,39 @@ export const ClinicalFormsModule: React.FC<ClinicalFormsModuleProps> = ({
                 className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-800"
               >
                 Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {confirmDeleteForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 max-w-sm w-full shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h4 className="text-sm font-bold text-slate-900">Excluir formulário clínico?</h4>
+                <p className="text-xs text-slate-500">
+                  Tem certeza que deseja excluir "{confirmDeleteForm.title}"? Esta ação não pode ser desfeita.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteForm(null)}
+                className="px-3.5 py-2 text-xs font-semibold text-slate-600 bg-slate-100 rounded-xl hover:bg-slate-200"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={executeDeleteForm}
+                className="px-3.5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl"
+              >
+                Confirmar Exclusão
               </button>
             </div>
           </div>

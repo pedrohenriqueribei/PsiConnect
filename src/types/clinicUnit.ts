@@ -91,6 +91,8 @@ export interface ClinicUnit {
   operatingHours: string; // Horário de Funcionamento (ex: Seg a Sex das 08h às 20h)
   accessibilityItems: string[]; // Itens de Acessibilidade (rampa, elevador, banheiro adaptado...)
   serviceTypes: string[]; // Tipos de Atendimento (Presencial, Salas para Teleconsulta, Infantil/Atipicidades...)
+  guestWifiName?: string; // Nome opcional da rede Wi-Fi para visitantes (sem senha fixa hardcoded)
+  guestWifiNote?: string; // Orientação para obter acesso Wi-Fi na recepção
 
   createdByUserId?: string;
   createdAt: string;

@@ -45,7 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectProfessional,
   onViewPublicProfile,
 }) => {
-  const { user, role, logout, firebaseUser } = useAuth();
+  const { user, role, isAdmin, logout, firebaseUser } = useAuth();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [registerMenuOpen, setRegisterMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -451,6 +451,29 @@ export const Navbar: React.FC<NavbarProps> = ({
                         {user.clinicUnitId && (
                           <span className="w-2 h-2 rounded-full bg-emerald-500" title="Unidade vinculada" />
                         )}
+                      </button>
+                    )}
+
+                    {isAdmin && (
+                      <button
+                        onClick={() => {
+                          setActiveTab('admin');
+                          setDropdownOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-xl transition-all mt-1 ${
+                          activeTab === 'admin'
+                            ? 'bg-amber-600 text-white shadow-xs'
+                            : 'text-amber-800 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <div className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+                            activeTab === 'admin' ? 'bg-white/20 text-white' : 'bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300'
+                          }`}>
+                            <Shield className="w-3.5 h-3.5" />
+                          </div>
+                          <span>Verificação CRP (Admin)</span>
+                        </div>
                       </button>
                     )}
                   </div>
@@ -863,6 +886,22 @@ export const Navbar: React.FC<NavbarProps> = ({
                   Fale Conosco
                 </button>
               </>
+            )}
+            {user && isAdmin && (
+              <button
+                onClick={() => {
+                  setActiveTab('admin');
+                  setMobileMenuOpen(false);
+                }}
+                className={`w-full text-left px-3 py-2.5 min-h-[44px] text-sm rounded-xl font-semibold transition-colors flex items-center gap-2 mt-1 ${
+                  activeTab === 'admin'
+                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                    : 'text-amber-700 dark:text-amber-400 hover:bg-amber-50/70 dark:hover:bg-amber-950/40'
+                }`}
+              >
+                <Shield className="w-4 h-4 shrink-0" />
+                <span>Verificação CRP (Admin)</span>
+              </button>
             )}
           </div>
 

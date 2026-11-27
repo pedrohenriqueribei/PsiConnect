@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { storage } from '../services/storage';
-import { User, Appointment, CareCategory, ProfessionalType, PROFESSIONAL_TYPES_CONFIG, isProfessionalAcceptingPatients } from '../types';
+import { User, Appointment, CareCategory, ProfessionalType, PROFESSIONAL_TYPES_CONFIG, isProfessionalAcceptingPatients, PatientInvite } from '../types';
 import { calculateMatchScore } from '../services/matchingEngine';
 import { BookingModal } from './BookingModal';
 import { ProfessionalSearchCard } from './ProfessionalSearchCard';
@@ -10,7 +10,7 @@ import { PatientFormList } from './clinicalForms/PatientFormList';
 import { clinicalFormStorage } from '../services/clinicalFormStorage';
 import { PatientMoodTrackerView } from './moodTracker/PatientMoodTrackerView';
 import { DailyMoodQuickCheck } from './moodTracker/DailyMoodQuickCheck';
-import { formatDateBR } from '../utils/dateUtils';
+import { formatDateBR, getLocalDateYYYYMMDD } from '../utils/dateUtils';
 import {
 
   Search,
@@ -85,9 +85,12 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
     storage.getProfessionals()
   );
 
-  // Appointments with real-time Firestore sync
+  // Appointments & Invites with real-time Firestore sync
   const [appointments, setAppointments] = useState<Appointment[]>(() =>
     user ? storage.getAppointments(user.id, 'patient') : []
+  );
+  const [invites, setInvites] = useState<PatientInvite[]>(() =>
+    user ? storage.getPatientInvitesForPatient(user.id) : []
   );
 
   React.useEffect(() => {
@@ -95,6 +98,7 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
       setProfessionals(storage.getProfessionals());
       if (user) {
         setAppointments(storage.getAppointments(user.id, 'patient'));
+        setInvites(storage.getPatientInvitesForPatient(user.id));
       }
     });
     return () => unsubscribe();
@@ -220,7 +224,7 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
 
   const acceptingProfessionalsCount = filteredProfessionals.filter(p => isProfessionalAcceptingPatients(p)).length;
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalDateYYYYMMDD();
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
@@ -599,6 +603,58 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
               </p>
             </div>
           </div>
+
+          {user && invites.filter(i => i.status === 'pending').length > 0 && (
+            <div className="space-y-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-sky-800 dark:text-sky-300 flex items-center gap-1.5">
+                <HeartHandshake className="w-4 h-4" />
+                Convites de Acolhimento Recebidos ({invites.filter(i => i.status === 'pending').length})
+              </h3>
+              {invites
+                .filter(i => i.status === 'pending')
+                .map(inv => (
+                  <div
+                    key={inv.id}
+                    className="p-4 rounded-xl border border-sky-200 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <p className="text-xs font-bold text-slate-900 dark:text-white">
+                        {inv.professionalName}
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                        "{inv.message}"
+                      </p>
+                      {(inv.proposedDate || inv.proposedTime) && (
+                        <p className="text-[11px] font-semibold text-sky-800 dark:text-sky-300">
+                          Sugestão de horário: {inv.proposedDate ? formatDateBR(inv.proposedDate) : ''}{' '}
+                          {inv.proposedTime || ''}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await storage.updatePatientInviteStatus(inv.id, 'accepted');
+                          const prof = professionals.find(p => p.id === inv.professionalId);
+                          if (prof) setSelectedProfessionalForBooking(prof);
+                        }}
+                        className="px-3.5 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors"
+                      >
+                        Aceitar e Agendar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => storage.updatePatientInviteStatus(inv.id, 'declined')}
+                        className="px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-lg transition-colors"
+                      >
+                        Recusar
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
 
           {!user ? (
             <div className="py-12 text-center">

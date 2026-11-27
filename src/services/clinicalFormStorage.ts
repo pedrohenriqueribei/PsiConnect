@@ -3,70 +3,160 @@ import {
   FormDispatch,
   FormSubmission,
   QuestionAnswer,
-  FormStatus,
 } from '../types/clinicalForm';
+import { UserRole, isProfessionalRole } from '../types';
 import { recordSecurity } from './recordSecurity';
-import { db, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
-import { doc, setDoc, deleteDoc, collection, onSnapshot } from 'firebase/firestore';
+import { db, auth, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
+import {
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  deleteDoc,
+  collection,
+  onSnapshot,
+  query,
+  where,
+  Unsubscribe,
+} from 'firebase/firestore';
 
 class ClinicalFormStorageService {
   private formsCache: ClinicalForm[] = [];
   private dispatchesCache: FormDispatch[] = [];
   private submissionsCache: FormSubmission[] = [];
   private listeners: Set<() => void> = new Set();
+  private unsubs: Unsubscribe[] = [];
+  private activeUid: string | null = null;
 
-  constructor() {
-    this.initFirestoreSync();
+  private async hydrateSubmissionAnswers(sub: FormSubmission): Promise<FormSubmission> {
+    if (sub.answers && sub.answers.length > 0) return sub;
+    if (!sub.encryptedPayload) return { ...sub, answers: [] };
+
+    try {
+      const scopeId = `${sub.formId}:${sub.professionalId}`;
+      const jsonStr = await recordSecurity.decryptClinicalText(sub.encryptedPayload, { scopeId });
+      const parsed = jsonStr ? (JSON.parse(jsonStr) as QuestionAnswer[]) : [];
+      return { ...sub, answers: Array.isArray(parsed) ? parsed : [] };
+    } catch {
+      return { ...sub, answers: [] };
+    }
   }
 
-  private initFirestoreSync(): void {
-    try {
-      // 1. Listen to clinicalForms
-      onSnapshot(
-        collection(db, 'clinicalForms'),
-        snapshot => {
-          const docs: ClinicalForm[] = [];
-          snapshot.forEach(d => docs.push(d.data() as ClinicalForm));
-          this.formsCache = docs;
-          this.notify();
-        },
-        err => console.warn('Realtime listener error in clinicalForms:', err)
+  /**
+   * Attaches strictly tenant-scoped Firestore listeners once authenticated.
+   */
+  public startAuthSync(uid: string, role: UserRole, isAdmin = false): void {
+    if (this.activeUid === uid && this.unsubs.length > 0) return;
+    this.stopAuthSync();
+    this.activeUid = uid;
+
+    const isProf = isProfessionalRole(role);
+
+    if (isProf || isAdmin) {
+      const formsQ = isAdmin
+        ? collection(db, 'clinicalForms')
+        : query(collection(db, 'clinicalForms'), where('professionalId', '==', uid));
+      this.unsubs.push(
+        onSnapshot(
+          formsQ,
+          snapshot => {
+            const docs: ClinicalForm[] = [];
+            snapshot.forEach(d => docs.push(d.data() as ClinicalForm));
+            this.formsCache = docs;
+            this.notify();
+          },
+          err => handleFirestoreError(err, OperationType.LIST, 'clinicalForms')
+        )
       );
 
-      // 2. Listen to formDispatches
-      onSnapshot(
-        collection(db, 'formDispatches'),
-        snapshot => {
-          const docs: FormDispatch[] = [];
-          snapshot.forEach(d => docs.push(d.data() as FormDispatch));
-          this.dispatchesCache = docs;
-          this.notify();
-        },
-        err => console.warn('Realtime listener error in formDispatches:', err)
+      const dispQ = isAdmin
+        ? collection(db, 'formDispatches')
+        : query(collection(db, 'formDispatches'), where('professionalId', '==', uid));
+      this.unsubs.push(
+        onSnapshot(
+          dispQ,
+          snapshot => {
+            const docs: FormDispatch[] = [];
+            snapshot.forEach(d => docs.push(d.data() as FormDispatch));
+            this.dispatchesCache = docs;
+            this.notify();
+          },
+          err => handleFirestoreError(err, OperationType.LIST, 'formDispatches')
+        )
       );
 
-      // 3. Listen to formSubmissions
-      onSnapshot(
-        collection(db, 'formSubmissions'),
-        snapshot => {
-          const docs: FormSubmission[] = [];
-          snapshot.forEach(d => docs.push(d.data() as FormSubmission));
-          this.submissionsCache = docs;
-          this.notify();
-        },
-        err => console.warn('Realtime listener error in formSubmissions:', err)
+      const subQ = isAdmin
+        ? collection(db, 'formSubmissions')
+        : query(collection(db, 'formSubmissions'), where('professionalId', '==', uid));
+      this.unsubs.push(
+        onSnapshot(
+          subQ,
+          async snapshot => {
+            const rawDocs: FormSubmission[] = [];
+            snapshot.forEach(d => rawDocs.push(d.data() as FormSubmission));
+            this.submissionsCache = await Promise.all(rawDocs.map(s => this.hydrateSubmissionAnswers(s)));
+            this.notify();
+          },
+          err => handleFirestoreError(err, OperationType.LIST, 'formSubmissions')
+        )
       );
-    } catch (err) {
-      console.warn('Failed to attach clinical forms listeners:', err);
+    } else {
+      // Patient: dispatches addressed to them + their own submissions + published forms referenced by dispatches
+      const dispQ = query(collection(db, 'formDispatches'), where('patientId', '==', uid));
+      this.unsubs.push(
+        onSnapshot(
+          dispQ,
+          async snapshot => {
+            const docs: FormDispatch[] = [];
+            snapshot.forEach(d => docs.push(d.data() as FormDispatch));
+            this.dispatchesCache = docs;
+            // Fetch published forms corresponding to dispatches
+            const formIds = Array.from(new Set(docs.map(d => d.formId)));
+            await Promise.all(formIds.map(fid => this.fetchPublishedFormById(fid)));
+            this.notify();
+          },
+          err => handleFirestoreError(err, OperationType.LIST, 'formDispatches')
+        )
+      );
+
+      const subQ = query(collection(db, 'formSubmissions'), where('submittedByUid', '==', uid));
+      this.unsubs.push(
+        onSnapshot(
+          subQ,
+          async snapshot => {
+            const rawDocs: FormSubmission[] = [];
+            snapshot.forEach(d => rawDocs.push(d.data() as FormSubmission));
+            this.submissionsCache = await Promise.all(rawDocs.map(s => this.hydrateSubmissionAnswers(s)));
+            this.notify();
+          },
+          err => handleFirestoreError(err, OperationType.LIST, 'formSubmissions')
+        )
+      );
     }
+  }
+
+  public stopAuthSync(): void {
+    this.unsubs.forEach(u => {
+      try {
+        u();
+      } catch {
+        // ignore
+      }
+    });
+    this.unsubs = [];
+    this.activeUid = null;
+    this.formsCache = [];
+    this.dispatchesCache = [];
+    this.submissionsCache = [];
+    this.notify();
   }
 
   private notify(): void {
     this.listeners.forEach(l => {
       try {
         l();
-      } catch (err) {
-        console.error('Error in form storage listener:', err);
+      } catch {
+        // ignore isolated subscriber errors
       }
     });
   }
@@ -82,39 +172,67 @@ class ClinicalFormStorageService {
   // 1. FORMS MANAGEMENT & RIGID TENANT ISOLATION
   // ==========================================
 
-  /**
-   * Strictly returns forms that belong to this professional.
-   * Total tenant/owner isolation: no other professional can view, edit or clone these forms.
-   */
   getFormsByProfessional(professionalId: string): ClinicalForm[] {
     return this.formsCache.filter(f => f.professionalId === professionalId);
   }
 
-  /**
-   * Retrieves a single form ensuring owner verification.
-   */
   getFormById(formId: string, professionalId?: string): ClinicalForm | undefined {
     const form = this.formsCache.find(f => f.id === formId);
     if (!form) return undefined;
     if (professionalId && form.professionalId !== professionalId) {
-      // Access denied across professional tenant boundary
       return undefined;
     }
     return form;
   }
 
-  /**
-   * Patient answering form: allows fetching a published form if dispatched.
-   */
   getPublishedFormForPatient(formId: string): ClinicalForm | undefined {
     const form = this.formsCache.find(f => f.id === formId);
     if (!form || form.status !== 'published') return undefined;
     return form;
   }
 
-  /**
-   * Saves or creates a form with strict owner binding.
-   */
+  async fetchPublishedFormById(formId: string): Promise<ClinicalForm | undefined> {
+    const cached = this.getPublishedFormForPatient(formId);
+    if (cached) return cached;
+    try {
+      const snap = await getDoc(doc(db, 'clinicalForms', formId));
+      if (snap.exists()) {
+        const form = snap.data() as ClinicalForm;
+        if (form.status === 'published') {
+          this.formsCache = [form, ...this.formsCache.filter(f => f.id !== form.id)];
+          this.notify();
+          return form;
+        }
+      }
+    } catch {
+      // handled gracefully when not permitted
+    }
+    return undefined;
+  }
+
+  async fetchDispatchByTokenAsync(shareToken: string): Promise<{ form?: ClinicalForm; dispatch?: FormDispatch } | null> {
+    const cachedDisp = this.getDispatchByToken(shareToken);
+    if (cachedDisp) {
+      const form = await this.fetchPublishedFormById(cachedDisp.formId);
+      return form ? { form, dispatch: cachedDisp } : null;
+    }
+    const uid = auth.currentUser?.uid;
+    if (!uid) return null;
+    try {
+      const q = query(collection(db, 'formDispatches'), where('patientId', '==', uid));
+      const snap = await getDocs(q);
+      const dispDoc = snap.docs
+        .map(d => d.data() as FormDispatch)
+        .find(d => d.shareToken === shareToken);
+      if (!dispDoc) return null;
+      this.dispatchesCache = [dispDoc, ...this.dispatchesCache.filter(d => d.id !== dispDoc.id)];
+      const form = await this.fetchPublishedFormById(dispDoc.formId);
+      return form ? { form, dispatch: dispDoc } : null;
+    } catch {
+      return null;
+    }
+  }
+
   async saveForm(form: ClinicalForm): Promise<ClinicalForm> {
     const now = new Date().toISOString();
     const updatedForm: ClinicalForm = stripUndefinedDeep({
@@ -123,7 +241,6 @@ class ClinicalFormStorageService {
       createdAt: form.createdAt || now,
     });
 
-    // Update cache immediately
     const index = this.formsCache.findIndex(f => f.id === updatedForm.id);
     if (index >= 0) {
       this.formsCache[index] = updatedForm;
@@ -132,7 +249,6 @@ class ClinicalFormStorageService {
     }
     this.notify();
 
-    // Sync to Firestore
     try {
       await setDoc(doc(db, 'clinicalForms', updatedForm.id), updatedForm);
     } catch (err) {
@@ -142,10 +258,6 @@ class ClinicalFormStorageService {
     return updatedForm;
   }
 
-  /**
-   * Duplicates an existing form for the professional.
-   * Strictly bounds the clone to the calling professional.
-   */
   async duplicateForm(formId: string, professionalId: string, professionalName: string): Promise<ClinicalForm> {
     const original = this.getFormById(formId, professionalId);
     if (!original) {
@@ -159,7 +271,7 @@ class ClinicalFormStorageService {
       professionalId,
       professionalName,
       title: `${original.title} (Cópia)`,
-      status: 'draft', // Clones start as Drafts for safety
+      status: 'draft',
       createdAt: now,
       updatedAt: now,
       questions: original.questions.map(q => ({
@@ -171,9 +283,6 @@ class ClinicalFormStorageService {
     return this.saveForm(duplicated);
   }
 
-  /**
-   * Deletes a form strictly checking owner isolation.
-   */
   async deleteForm(formId: string, professionalId: string): Promise<void> {
     const form = this.getFormById(formId, professionalId);
     if (!form) {
@@ -194,10 +303,6 @@ class ClinicalFormStorageService {
   // 2. DISPATCHES & MANDATORY TIMESTAMP AUDITING
   // ==========================================
 
-  /**
-   * Dispatches a form to a specific patient.
-   * Rigorously stamps exact `sentAt` ISO timestamp.
-   */
   async dispatchForm(params: {
     formId: string;
     professionalId: string;
@@ -261,13 +366,12 @@ class ClinicalFormStorageService {
   }
 
   // ==========================================
-  // 3. SUBMISSIONS, ENCRYPTION & LONGITUDINAL HISTORY
+  // 3. SUBMISSIONS, REAL AES-256-GCM ENCRYPTION & HISTORY
   // ==========================================
 
   /**
-   * Submits a patient's answers to a form.
-   * Obligatorily stamps exact `submittedAt` ISO timestamp.
-   * Applies AES-256-GCM cipher envelope to sensitive clinical text to comply with CFP & LGPD.
+   * Submits a patient's answers encrypted via AES-256-GCM (`encryptedPayload` only; zero plaintext `answers` written to Firestore).
+   * Prevents anonymous patientId collisions by scoping `patientId: anon_<uid>` and `submittedByUid: uid`.
    */
   async submitFormResponse(params: {
     formId: string;
@@ -277,70 +381,76 @@ class ClinicalFormStorageService {
     patientEmail?: string;
     answers: QuestionAnswer[];
   }): Promise<FormSubmission> {
-    const form = this.getPublishedFormForPatient(params.formId);
+    const form = this.getPublishedFormForPatient(params.formId) || (await this.fetchPublishedFormById(params.formId));
     if (!form) {
       throw new Error('Formulário não encontrado ou não está disponível para preenchimento.');
     }
 
+    const submitterUid = auth.currentUser?.uid || params.patientId;
     const submittedAt = new Date().toISOString();
 
-    // Clinical encryption of entire answer payload
     const plainJson = JSON.stringify(params.answers);
-    const encryptedPayload = recordSecurity.encryptClinicalText(plainJson);
+    const encryptedPayload = await recordSecurity.encryptClinicalText(plainJson, {
+      scopeId: `${form.id}:${form.professionalId}`,
+    });
 
-    const submission: FormSubmission = stripUndefinedDeep({
-      id: 'sub_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6),
+    const isAnon = Boolean(form.isAnonymous);
+    const submissionId = 'sub_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6);
+
+    const firestoreDoc: FormSubmission = stripUndefinedDeep({
+      id: submissionId,
       formId: form.id,
       formTitle: form.title,
       dispatchId: params.dispatchId,
-      professionalId: form.professionalId, // Rigorous isolation
-      patientId: form.isAnonymous ? 'anonimo' : params.patientId,
-      patientName: form.isAnonymous ? 'Paciente Anônimo' : params.patientName,
-      patientEmail: form.isAnonymous ? undefined : params.patientEmail,
+      professionalId: form.professionalId,
+      patientId: isAnon ? `anon_${submitterUid}` : params.patientId,
+      submittedByUid: submitterUid,
+      patientName: isAnon ? 'Paciente Anônimo' : params.patientName,
+      patientEmail: isAnon ? undefined : params.patientEmail,
       submittedAt,
-      answers: params.answers,
       encryptedPayload,
-      isReadByProfessional: false, // Triggers real-time notification in professional panel
+      isReadByProfessional: false,
     });
 
-    // Update dispatch if exists
+    const hydratedSubmission: FormSubmission = {
+      ...firestoreDoc,
+      answers: params.answers,
+    };
+
     if (params.dispatchId) {
       const dispatch = this.dispatchesCache.find(d => d.id === params.dispatchId);
       if (dispatch) {
-        dispatch.status = 'completed';
-        dispatch.submissionCount = (dispatch.submissionCount || 0) + 1;
-        dispatch.lastSubmittedAt = submittedAt;
+        const updatedDispatch: FormDispatch = {
+          ...dispatch,
+          status: 'completed',
+          submissionCount: (dispatch.submissionCount || 0) + 1,
+          lastSubmittedAt: submittedAt,
+        };
+        this.dispatchesCache = this.dispatchesCache.map(d => (d.id === dispatch.id ? updatedDispatch : d));
         try {
-          await setDoc(doc(db, 'formDispatches', dispatch.id), stripUndefinedDeep(dispatch));
-        } catch (e) {
-          console.warn('Error updating dispatch status:', e);
+          await setDoc(doc(db, 'formDispatches', dispatch.id), stripUndefinedDeep(updatedDispatch), { merge: true });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `formDispatches/${dispatch.id}`);
         }
       }
     }
 
-    this.submissionsCache.unshift(submission);
+    this.submissionsCache.unshift(hydratedSubmission);
     this.notify();
 
     try {
-      await setDoc(doc(db, 'formSubmissions', submission.id), submission);
+      await setDoc(doc(db, 'formSubmissions', firestoreDoc.id), firestoreDoc);
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, `formSubmissions/${submission.id}`);
+      handleFirestoreError(err, OperationType.WRITE, `formSubmissions/${firestoreDoc.id}`);
     }
 
-    return submission;
+    return hydratedSubmission;
   }
 
-  /**
-   * Strictly returns submissions for the owner professional.
-   */
   getSubmissionsByProfessional(professionalId: string): FormSubmission[] {
     return this.submissionsCache.filter(s => s.professionalId === professionalId);
   }
 
-  /**
-   * Returns patient submission history for a specific form and patient.
-   * Sorted in ASCENDING chronological order to plot the evolution chart!
-   */
   getSubmissionsByPatientAndForm(
     patientId: string,
     formId: string,
@@ -356,37 +466,33 @@ class ClinicalFormStorageService {
       .sort((a, b) => new Date(a.submittedAt).getTime() - new Date(b.submittedAt).getTime());
   }
 
-  /**
-   * Returns all submissions by a patient across all forms.
-   */
   getSubmissionsByPatient(patientId: string): FormSubmission[] {
     return this.submissionsCache
-      .filter(s => s.patientId === patientId)
+      .filter(s => s.patientId === patientId || s.submittedByUid === patientId)
       .sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
   }
 
-  /**
-   * Marks a submission as read by the professional.
-   */
   async markSubmissionAsRead(submissionId: string, professionalId: string): Promise<void> {
     const sub = this.submissionsCache.find(
       s => s.id === submissionId && s.professionalId === professionalId
     );
     if (sub && !sub.isReadByProfessional) {
+      const readAt = new Date().toISOString();
       sub.isReadByProfessional = true;
-      sub.readAt = new Date().toISOString();
+      sub.readAt = readAt;
       this.notify();
       try {
-        await setDoc(doc(db, 'formSubmissions', sub.id), stripUndefinedDeep(sub));
-      } catch (e) {
-        console.warn('Error marking submission as read in Firestore:', e);
+        await setDoc(
+          doc(db, 'formSubmissions', sub.id),
+          { isReadByProfessional: true, readAt },
+          { merge: true }
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `formSubmissions/${sub.id}`);
       }
     }
   }
 
-  /**
-   * Count unread submissions to show a live badge in the professional dashboard.
-   */
   getUnreadSubmissionsCount(professionalId: string): number {
     return this.submissionsCache.filter(
       s => s.professionalId === professionalId && !s.isReadByProfessional

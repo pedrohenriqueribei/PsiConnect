@@ -77,8 +77,8 @@ export const ClinicMapView: React.FC<ClinicMapViewProps> = ({ unit, compact = fa
         if (isMounted) {
           setCoordinates(resolved);
         }
-      } catch (err) {
-        console.warn('Erro ao resolver coordenadas do CEP:', err);
+      } catch {
+        // Fallback coordinates remain active
       } finally {
         if (isMounted) setIsLoadingCoords(false);
       }

@@ -3,6 +3,7 @@ import { MoodEntry, MoodLevel } from '../../types/mood';
 import { MOOD_LEVELS_CONFIG, moodTrackerStorage } from '../../services/moodTrackerStorage';
 import { MoodIcon, MoodBadge } from './MoodIcons';
 import { Sparkles, Edit3, CheckCircle2, Flame, ArrowRight, Heart } from 'lucide-react';
+import { getLocalDateYYYYMMDD } from '../../utils/dateUtils';
 
 interface DailyMoodQuickCheckProps {
   patientId: string;
@@ -17,7 +18,7 @@ export const DailyMoodQuickCheck: React.FC<DailyMoodQuickCheckProps> = ({
   onOpenLogModal,
   onEntryUpdated,
 }) => {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = getLocalDateYYYYMMDD();
   const todayEntry = moodTrackerStorage.getEntryForDate(patientId, todayStr);
   const streak = moodTrackerStorage.calculateStreak(patientId);
   const [quickSavedAnim, setQuickSavedAnim] = useState<MoodLevel | null>(null);

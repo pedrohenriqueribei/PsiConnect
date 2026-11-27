@@ -1,7 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { storage } from '../services/storage';
-import { Appointment, ChatMessage } from '../types';
+import { db } from '../services/firebase';
+import { Appointment, ChatMessage, isProfessionalRole } from '../types';
+import defaultPsychologistAvatar from '../assets/images/avatar_psico_clara_1792608795986.jpg';
+import {
+  collection,
+  doc,
+  setDoc,
+  addDoc,
+  onSnapshot,
+  getDoc,
+} from 'firebase/firestore';
 import {
   Mic,
   MicOff,
@@ -14,30 +24,48 @@ import {
   Shield,
   Clock,
   FileEdit,
-  Maximize2,
-  CheckCircle2
+  CheckCircle2,
+  Wifi,
 } from 'lucide-react';
-
-import { isProfessionalRole } from '../types';
 
 interface VirtualRoomProps {
   appointment: Appointment;
   onLeave: () => void;
 }
 
+const RTC_CONFIG: RTCConfiguration = {
+  iceServers: [
+    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+  ],
+  iceCandidatePoolSize: 10,
+};
+
+function isSafeHttpsUrl(url?: string): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }) => {
   const { user } = useAuth();
   const isProfessional = isProfessionalRole(user?.role);
 
-  // Media streams & controls
   const [micActive, setMicActive] = useState(true);
   const [videoActive, setVideoActive] = useState(true);
   const [cameraError, setCameraError] = useState(false);
   const [cameraReady, setCameraReady] = useState(false);
-  const localVideoRef = useRef<HTMLVideoElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
+  const [remoteConnected, setRemoteConnected] = useState(false);
+  const [rtcStatus, setRtcStatus] = useState<'connecting' | 'waiting' | 'connected' | 'failed'>('waiting');
 
-  // Chat
+  const localVideoRef = useRef<HTMLVideoElement>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const peerRef = useRef<RTCPeerConnection | null>(null);
+
   const [messages, setMessages] = useState<ChatMessage[]>(() =>
     storage.getChatMessages(appointment.id)
   );
@@ -45,24 +73,19 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
   const [chatOpen, setChatOpen] = useState(true);
   const chatScrollRef = useRef<HTMLDivElement>(null);
 
-  // In-session clinical notes (for psychologist)
   const [notesOpen, setNotesOpen] = useState(false);
   const [sessionNotes, setSessionNotes] = useState('');
   const [notesSaved, setNotesSaved] = useState(false);
 
-  // Timer
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   useEffect(() => {
-    // Start session timer
     const interval = setInterval(() => {
       setElapsedSeconds(prev => prev + 1);
     }, 1000);
-
     return () => clearInterval(interval);
   }, []);
 
-  // Real-time Firestore chat sync
   useEffect(() => {
     const unsub = storage.subscribeChat(appointment.id, updatedMsgs => {
       setMessages(updatedMsgs);
@@ -70,38 +93,202 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
     return () => unsub();
   }, [appointment.id]);
 
-  // Request actual camera & mic
+  // Initialize local camera/mic + real WebRTC P2P signaling via Firestore callSessions/{appointmentId}
   useEffect(() => {
-    let stream: MediaStream | null = null;
+    let active = true;
+    const unsubs: Array<() => void> = [];
 
-    async function initMedia() {
+    async function initMediaAndWebRTC() {
+      let localStream: MediaStream | null = null;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        localStream = await navigator.mediaDevices.getUserMedia({
           video: true,
           audio: true,
         });
-        streamRef.current = stream;
+        if (!active) {
+          localStream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        streamRef.current = localStream;
         if (localVideoRef.current) {
-          localVideoRef.current.srcObject = stream;
+          localVideoRef.current.srcObject = localStream;
         }
         setCameraReady(true);
         setCameraError(false);
-      } catch (err) {
-        console.warn('Camera/microfone não autorizados ou ausentes no dispositivo:', err);
+      } catch {
         setCameraError(true);
+      }
+
+      if (typeof RTCPeerConnection === 'undefined') {
+        setRtcStatus('failed');
+        return;
+      }
+
+      try {
+        const pc = new RTCPeerConnection(RTC_CONFIG);
+        peerRef.current = pc;
+
+        const remoteStream = new MediaStream();
+        if (remoteVideoRef.current) {
+          remoteVideoRef.current.srcObject = remoteStream;
+        }
+
+        if (localStream) {
+          localStream.getTracks().forEach(track => {
+            pc.addTrack(track, localStream!);
+          });
+        }
+
+        pc.ontrack = event => {
+          event.streams[0]?.getTracks().forEach(track => {
+            remoteStream.addTrack(track);
+          });
+          if (remoteVideoRef.current) {
+            remoteVideoRef.current.srcObject = remoteStream;
+          }
+          setRemoteConnected(true);
+          setRtcStatus('connected');
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'connected') {
+            setRemoteConnected(true);
+            setRtcStatus('connected');
+          } else if (pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
+            setRemoteConnected(false);
+            setRtcStatus('waiting');
+          } else if (pc.connectionState === 'failed') {
+            setRemoteConnected(false);
+            setRtcStatus('failed');
+          }
+        };
+
+        const callDocRef = doc(db, 'callSessions', appointment.id);
+        const offerCandidatesCol = collection(callDocRef, 'offerCandidates');
+        const answerCandidatesCol = collection(callDocRef, 'answerCandidates');
+
+        if (isProfessional) {
+          setRtcStatus('waiting');
+          pc.onicecandidate = event => {
+            if (event.candidate) {
+              addDoc(offerCandidatesCol, event.candidate.toJSON()).catch(() => {});
+            }
+          };
+
+          const offerDescription = await pc.createOffer({
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: true,
+          });
+          await pc.setLocalDescription(offerDescription);
+
+          await setDoc(callDocRef, {
+            appointmentId: appointment.id,
+            psychologistId: appointment.psychologistId,
+            patientId: appointment.patientId,
+            offer: {
+              type: offerDescription.type,
+              sdp: offerDescription.sdp,
+            },
+            updatedAt: new Date().toISOString(),
+          });
+
+          unsubs.push(
+            onSnapshot(callDocRef, snapshot => {
+              const data = snapshot.data();
+              if (!pc.currentRemoteDescription && data?.answer) {
+                setRtcStatus('connecting');
+                const answerDesc = new RTCSessionDescription(data.answer);
+                pc.setRemoteDescription(answerDesc).catch(() => {});
+              }
+            })
+          );
+
+          unsubs.push(
+            onSnapshot(answerCandidatesCol, snapshot => {
+              snapshot.docChanges().forEach(change => {
+                if (change.type === 'added') {
+                  pc.addIceCandidate(new RTCIceCandidate(change.doc.data())).catch(() => {});
+                }
+              });
+            })
+          );
+        } else {
+          setRtcStatus('waiting');
+          pc.onicecandidate = event => {
+            if (event.candidate) {
+              addDoc(answerCandidatesCol, event.candidate.toJSON()).catch(() => {});
+            }
+          };
+
+          const answerFromOffer = async (offerData: RTCSessionDescriptionInit) => {
+            if (pc.currentRemoteDescription) return;
+            setRtcStatus('connecting');
+            await pc.setRemoteDescription(new RTCSessionDescription(offerData));
+            const answerDescription = await pc.createAnswer();
+            await pc.setLocalDescription(answerDescription);
+            await setDoc(
+              callDocRef,
+              {
+                answer: {
+                  type: answerDescription.type,
+                  sdp: answerDescription.sdp,
+                },
+                updatedAt: new Date().toISOString(),
+              },
+              { merge: true }
+            );
+          };
+
+          const initialSnap = await getDoc(callDocRef);
+          if (initialSnap.exists() && initialSnap.data()?.offer) {
+            await answerFromOffer(initialSnap.data().offer);
+          }
+
+          unsubs.push(
+            onSnapshot(callDocRef, snapshot => {
+              const data = snapshot.data();
+              if (!pc.currentRemoteDescription && data?.offer) {
+                answerFromOffer(data.offer).catch(() => {});
+              }
+            })
+          );
+
+          unsubs.push(
+            onSnapshot(offerCandidatesCol, snapshot => {
+              snapshot.docChanges().forEach(change => {
+                if (change.type === 'added') {
+                  pc.addIceCandidate(new RTCIceCandidate(change.doc.data())).catch(() => {});
+                }
+              });
+            })
+          );
+        }
+      } catch {
+        setRtcStatus('waiting');
       }
     }
 
-    initMedia();
+    initMediaAndWebRTC();
 
     return () => {
+      active = false;
+      unsubs.forEach(u => {
+        try {
+          u();
+        } catch {
+          // ignore cleanup errors
+        }
+      });
+      if (peerRef.current) {
+        peerRef.current.close();
+        peerRef.current = null;
+      }
       if (streamRef.current) {
         streamRef.current.getTracks().forEach(track => track.stop());
       }
     };
-  }, []);
+  }, [appointment.id, appointment.patientId, appointment.psychologistId, isProfessional]);
 
-  // Handle toggles
   const toggleMic = () => {
     if (streamRef.current) {
       streamRef.current.getAudioTracks().forEach(track => {
@@ -120,7 +307,6 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
     setVideoActive(!videoActive);
   };
 
-  // Chat send
   const handleSendMessage = (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatInput.trim() || !user) return;
@@ -142,7 +328,6 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
     }, 100);
   };
 
-  // Save in-session note to medical record
   const handleSaveNotes = () => {
     if (!sessionNotes.trim() || !isProfessional) return;
 
@@ -165,9 +350,15 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
     setTimeout(() => setNotesSaved(false), 3000);
   };
 
-  // Finalize consultation
+  // Only professionals mark consultation completed; patients cleanly exit room
   const handleEndSession = () => {
-    storage.updateAppointmentStatus(appointment.id, 'completed');
+    if (isProfessional) {
+      storage.updateAppointmentStatus(appointment.id, 'completed');
+    }
+    if (peerRef.current) {
+      peerRef.current.close();
+      peerRef.current = null;
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach(track => track.stop());
     }
@@ -182,26 +373,35 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
     return `${mins}:${secs}`;
   };
 
+  const formatMsgTime = (isoOrClock: string) => {
+    const dt = new Date(isoOrClock);
+    if (!Number.isNaN(dt.getTime()) && isoOrClock.includes('T')) {
+      return dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    }
+    return isoOrClock;
+  };
+
+  const hasSafeExternalUrl = isSafeHttpsUrl(appointment.meetingUrl);
+
   return (
     <div className="fixed inset-0 z-50 bg-slate-950 flex flex-col text-slate-100 overflow-hidden font-sans">
       {/* Top Bar da Sala Virtual */}
-      <div className="h-14 border-b border-slate-800 bg-slate-900/90 px-6 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2">
+      <div className="h-14 border-b border-slate-800 bg-slate-900/90 px-4 sm:px-6 flex items-center justify-between shrink-0 gap-2">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 shrink-0">
             <Shield className="w-4 h-4 text-emerald-400" />
-            <span className="text-xs font-semibold text-slate-200">
-              Teleconsulta Protegida (Criptografia de Ponta a Ponta)
+            <span className="text-xs font-semibold text-slate-200 hidden sm:inline">
+              Teleconsulta Protegida (WebRTC P2P)
             </span>
           </div>
-          <span className="text-slate-600">·</span>
-          <span className="text-xs text-slate-400">
+          <span className="text-slate-600 hidden sm:inline">·</span>
+          <span className="text-xs text-slate-400 truncate">
             {isProfessional ? `Paciente: ${appointment.patientName}` : `Especialista: ${appointment.psychologistName}`}
           </span>
         </div>
 
-        <div className="flex items-center gap-4">
-          {/* External Meeting Button if psychologist has URL */}
-          {appointment.meetingUrl && (
+        <div className="flex items-center gap-3 shrink-0">
+          {hasSafeExternalUrl && (
             <a
               href={appointment.meetingUrl}
               target="_blank"
@@ -209,11 +409,10 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
               className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-sky-400 hover:text-sky-300 bg-sky-950/60 border border-sky-800 rounded-lg transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              Abrir no Google Meet
+              Abrir Sala Externa
             </a>
           )}
 
-          {/* Session Timer */}
           <div className="flex items-center gap-1.5 px-3 py-1 bg-slate-800 rounded-lg text-xs font-semibold text-slate-300 tabular-nums">
             <Clock className="w-3.5 h-3.5 text-sky-400" />
             <span>{formatTimer(elapsedSeconds)} / 50:00</span>
@@ -224,49 +423,64 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors shadow-xs"
           >
             <PhoneOff className="w-3.5 h-3.5" />
-            Finalizar Sessão
+            <span>{isProfessional ? 'Finalizar Sessão' : 'Sair da Sala'}</span>
           </button>
         </div>
       </div>
 
       {/* Main Video & Content Area */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* Left/Center: Video Viewport */}
         <div className="flex-1 p-4 flex flex-col items-center justify-center relative bg-slate-950">
           <div className="w-full h-full max-w-5xl max-h-[82vh] grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Box 1: Remote Participant */}
+            {/* Box 1: Remote Participant (Live WebRTC Stream or Waiting Fallback) */}
             <div className="relative rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden flex flex-col items-center justify-center shadow-lg">
-              <div className="w-28 h-28 rounded-full overflow-hidden border-2 border-slate-700 shadow-md mb-3">
-                {isProfessional ? (
-                  <div className="w-full h-full bg-sky-900/60 flex items-center justify-center text-sky-200 text-3xl font-bold">
-                    {appointment.patientName.charAt(0)}
+              <video
+                ref={remoteVideoRef}
+                autoPlay
+                playsInline
+                className={`w-full h-full object-cover ${remoteConnected ? 'block' : 'hidden'}`}
+              />
+
+              {!remoteConnected && (
+                <div className="flex flex-col items-center justify-center p-6 text-center">
+                  <div className="w-28 h-28 rounded-full overflow-hidden border-2 border-slate-700 shadow-md mb-3">
+                    {isProfessional ? (
+                      <div className="w-full h-full bg-sky-900/60 flex items-center justify-center text-sky-200 text-3xl font-bold">
+                        {appointment.patientName.charAt(0)}
+                      </div>
+                    ) : (
+                      <img
+                        src={appointment.psychologistAvatar || defaultPsychologistAvatar}
+                        alt={appointment.psychologistName}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                    )}
                   </div>
-                ) : (
-                  <img
-                    src={appointment.psychologistAvatar || '/src/assets/images/avatar_psico_clara_1792608795986.jpg'}
-                    alt={appointment.psychologistName}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                )}
-              </div>
 
-              <span className="text-sm font-semibold text-slate-200">
-                {isProfessional ? appointment.patientName : appointment.psychologistName}
-              </span>
-              <span className="text-xs text-slate-500 mt-0.5">
-                {isProfessional ? 'Paciente em atendimento' : (appointment.psychologistCrp || 'Especialista')}
-              </span>
+                  <span className="text-sm font-semibold text-slate-200">
+                    {isProfessional ? appointment.patientName : appointment.psychologistName}
+                  </span>
+                  <span className="text-xs text-slate-400 mt-0.5">
+                    {isProfessional ? 'Paciente em atendimento' : (appointment.psychologistCrp || 'Especialista')}
+                  </span>
 
-              {/* Pulsing audio simulated indicator */}
-              <div className="flex items-center gap-1 mt-3">
-                <span className="w-1.5 h-3 bg-emerald-400 rounded-full animate-pulse" />
-                <span className="w-1.5 h-5 bg-emerald-400 rounded-full animate-pulse delay-75" />
-                <span className="w-1.5 h-2 bg-emerald-400 rounded-full animate-pulse delay-150" />
-              </div>
+                  <div className="inline-flex items-center gap-1.5 mt-3 px-3 py-1 rounded-full bg-slate-800/90 border border-slate-700 text-[11px] text-slate-300">
+                    <Wifi className={`w-3.5 h-3.5 ${rtcStatus === 'failed' ? 'text-amber-400' : 'text-sky-400'}`} />
+                    <span>
+                      {rtcStatus === 'connecting'
+                        ? 'Estabelecendo conexão WebRTC...'
+                        : rtcStatus === 'failed'
+                        ? 'Conexão direta indisponível — utilize link externo ou chat'
+                        : 'Aguardando participante entrar na sala...'}
+                    </span>
+                  </div>
+                </div>
+              )}
 
-              <div className="absolute bottom-3 left-3 bg-slate-950/70 backdrop-blur-xs px-2.5 py-1 rounded text-[11px] text-slate-300">
-                {isProfessional ? appointment.patientName : appointment.psychologistName}
+              <div className="absolute bottom-3 left-3 bg-slate-950/75 backdrop-blur-xs px-2.5 py-1 rounded text-[11px] text-slate-200 flex items-center gap-1.5">
+                <span className={`w-2 h-2 rounded-full ${remoteConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                <span>{isProfessional ? appointment.patientName : appointment.psychologistName}</span>
               </div>
             </div>
 
@@ -300,7 +514,7 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
                     {user?.name} (Você)
                   </span>
                   <span className="text-xs text-slate-500 block mt-1">
-                    {cameraError ? 'Vídeo virtual (câmera sem permissão no navegador)' : 'Câmera pausada'}
+                    {cameraError ? 'Câmera sem permissão ou indisponível no dispositivo' : 'Câmera pausada'}
                   </span>
                 </div>
               )}
@@ -367,7 +581,7 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
             <button
               onClick={handleEndSession}
               className="p-3 rounded-full bg-red-600 hover:bg-red-700 text-white transition-colors"
-              title="Encerrar Consulta"
+              title={isProfessional ? 'Encerrar Consulta' : 'Sair da Sala'}
             >
               <PhoneOff className="w-5 h-5" />
             </button>
@@ -377,7 +591,6 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
         {/* Right Sidebar: Chat or Professional In-Session Notes */}
         {(chatOpen || notesOpen) && (
           <div className="w-80 md:w-96 border-l border-slate-800 bg-slate-900 flex flex-col shrink-0">
-            {/* Switcher Tab */}
             <div className="flex border-b border-slate-800 text-xs font-semibold">
               <button
                 onClick={() => {
@@ -405,7 +618,6 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
               )}
             </div>
 
-            {/* Chat Body */}
             {chatOpen && (
               <>
                 <div
@@ -425,7 +637,7 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
                           className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
                         >
                           <span className="text-[10px] text-slate-400 mb-1">
-                            {msg.senderName} · {msg.timestamp}
+                            {msg.senderName} · {formatMsgTime(msg.timestamp)}
                           </span>
                           <div
                             className={`p-2.5 rounded-xl max-w-[85%] leading-relaxed ${
@@ -460,7 +672,6 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
               </>
             )}
 
-            {/* In-Session Notes (Professional Only) */}
             {notesOpen && isProfessional && (
               <div className="flex-1 p-4 flex flex-col text-xs">
                 <div className="mb-2">

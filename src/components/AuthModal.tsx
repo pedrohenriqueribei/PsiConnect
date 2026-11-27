@@ -52,8 +52,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onAuthSuccess,
   onPatientRegistered,
 }) => {
-  const { login, register, signInWithGoogle } = useAuth();
+  const { login, register, signInWithGoogle, sendPasswordReset } = useAuth();
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [isResetMode, setIsResetMode] = useState(false);
+  const [resetSuccessMsg, setResetSuccessMsg] = useState('');
   const [accountCategory, setAccountCategory] = useState<'patient' | 'professional'>(
     initialRole === 'patient' ? 'patient' : 'professional'
   );
@@ -195,6 +197,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         );
       }
       setErrorMessage('');
+      setIsResetMode(false);
+      setResetSuccessMsg('');
     }
   }, [isOpen, initialMode, initialRole]);
 
@@ -240,7 +244,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
+    setResetSuccessMsg('');
     setLoading(true);
+
+    if (mode === 'login' && isResetMode) {
+      const res = await sendPasswordReset(email);
+      setLoading(false);
+      if (res.success) {
+        setResetSuccessMsg('E-mail de recuperação enviado! Verifique sua caixa de entrada ou spam.');
+      } else {
+        setErrorMessage(res.error || 'Erro ao enviar e-mail de recuperação.');
+      }
+      return;
+    }
 
     if (mode === 'login') {
       const res = await login(email, password);
@@ -254,6 +270,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     } else {
       if (!name.trim()) {
         setErrorMessage('Por favor, informe seu nome completo.');
+        setLoading(false);
+        return;
+      }
+      if (password.length < 6) {
+        setErrorMessage('A senha deve conter pelo menos 6 caracteres.');
         setLoading(false);
         return;
       }
@@ -297,7 +318,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         const res = await register({
           name,
           email,
-          passwordHash: password,
+          password,
           role: selectedProfessionalType,
           professionalType: selectedProfessionalType,
           careCategory,
@@ -339,7 +360,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         const res = await register({
           name,
           email,
-          passwordHash: password,
+          password,
           role: 'patient',
           phone,
         });
@@ -406,7 +427,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 type="button"
                 onClick={() => {
                   setMode('login');
+                  setIsResetMode(false);
                   setErrorMessage('');
+                  setResetSuccessMsg('');
                 }}
                 className={`py-1.5 rounded-md transition-all ${
                   mode === 'login' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-semibold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -418,7 +441,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 type="button"
                 onClick={() => {
                   setMode('register');
+                  setIsResetMode(false);
                   setErrorMessage('');
+                  setResetSuccessMsg('');
                 }}
                 className={`py-1.5 rounded-md transition-all ${
                   mode === 'register' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs font-semibold' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
@@ -463,7 +488,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <div className="w-full border-t border-slate-200"></div>
               </div>
               <div className="relative flex justify-center text-[11px] uppercase tracking-wider text-slate-400">
-                <span className="bg-white px-2">{mode === 'login' ? 'ou acesse com e-mail e senha' : 'ou preencha os dados do formulário'}</span>
+                <span className="bg-white px-2">{mode === 'login' ? (isResetMode ? 'ou recupere sua senha por e-mail' : 'ou acesse com e-mail e senha') : 'ou preencha os dados do formulário'}</span>
               </div>
             </div>
           </div>
@@ -474,6 +499,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <div className="flex items-start gap-2 p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{errorMessage}</span>
+              </div>
+            )}
+            {resetSuccessMsg && (
+              <div className="flex items-start gap-2 p-3 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg">
+                <Check className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+                <span>{resetSuccessMsg}</span>
               </div>
             )}
 
@@ -671,22 +702,55 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
 
           {/* Password */}
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">
-              Senha
-            </label>
-            <div className="relative">
-              <Lock className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-600"
-              />
+          {!(mode === 'login' && isResetMode) && (
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-medium text-slate-700">
+                  Senha
+                </label>
+                {mode === 'login' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsResetMode(true);
+                      setErrorMessage('');
+                      setResetSuccessMsg('');
+                    }}
+                    className="text-[11px] font-semibold text-sky-700 hover:underline"
+                  >
+                    Esqueci minha senha
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <Lock className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  placeholder="Mínimo 6 caracteres"
+                  className="w-full pl-9 pr-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-sky-600"
+                />
+              </div>
             </div>
-          </div>
+          )}
+          {mode === 'login' && isResetMode && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsResetMode(false);
+                  setErrorMessage('');
+                  setResetSuccessMsg('');
+                }}
+                className="text-[11px] font-semibold text-sky-700 hover:underline"
+              >
+                Voltar para login com senha
+              </button>
+            </div>
+          )}
 
           {/* Phone */}
           {mode === 'register' && (
@@ -1124,7 +1188,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             disabled={loading}
             className="w-full mt-2 py-2.5 px-4 text-sm font-semibold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-50 rounded-lg shadow-xs transition-colors"
           >
-            {loading ? 'Processando...' : mode === 'login' ? 'Entrar com Senha' : 'Concluir Cadastro'}
+            {loading
+              ? 'Processando...'
+              : mode === 'login'
+              ? isResetMode
+                ? 'Enviar Link de Recuperação'
+                : 'Entrar com Senha'
+              : 'Concluir Cadastro'}
           </button>
         </form>
       </div>

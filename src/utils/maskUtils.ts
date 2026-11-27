@@ -207,8 +207,7 @@ export async function fetchAddressByCEP(cep: string): Promise<{
       state: data.uf || '',
       complement: data.complemento || '',
     };
-  } catch (err) {
-    console.warn('Erro ao consultar ViaCEP:', err);
+  } catch {
     return null;
   }
 }

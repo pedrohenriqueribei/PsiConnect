@@ -378,12 +378,22 @@ export interface PatientTestimonial {
   createdAt: string;
 }
 
+export type VerificationStatus = 'none' | 'pending' | 'approved' | 'rejected';
+
+export const ADMIN_BOOTSTRAP_EMAIL = 'psiconnect.plataforma@gmail.com';
+
 export interface User {
   id: string;
   name: string;
   email: string;
-  passwordHash: string;
   role: UserRole;
+  isAdmin?: boolean;
+  emailVerified?: boolean;
+  verificationStatus?: VerificationStatus;
+  requestedRole?: Exclude<UserRole, 'patient'>;
+  verifiedAt?: string;
+  verifiedBy?: string;
+  verificationRejectionReason?: string;
   professionalType?: ProfessionalType;
   careCategory?: CareCategory;
   phone?: string;
@@ -413,6 +423,79 @@ export interface User {
   customOnlineTools?: string[];
   inPersonLocation?: InPersonLocation;
   joinedAt: string;
+}
+
+/**
+ * Public-safe projection of a verified professional (stored in /publicProfessionals/{uid} without PII).
+ */
+export interface PublicProfessional {
+  id: string;
+  name: string;
+  role: Exclude<UserRole, 'patient'>;
+  professionalType: ProfessionalType;
+  careCategory: CareCategory;
+  crp?: string;
+  registrationNumber?: string;
+  ministryOrChurch?: string;
+  bio?: string;
+  hourlyRate?: number;
+  sessionDuration?: number;
+  approaches?: string[];
+  formations?: string[];
+  specializations?: string[];
+  clinicalTags?: string[];
+  avatar?: string;
+  city?: string;
+  state?: string;
+  defaultMeetingType?: 'native' | 'external';
+  externalMeetingUrl?: string;
+  professionalProfile?: ProfessionalMatchingProfile;
+  isAcceptingNewPatients?: boolean;
+  clinicUnitId?: string;
+  galleryPhotos?: ProfileGalleryPhoto[];
+  professionalReferences?: ProfessionalReference[];
+  onlineTools?: string[];
+  customOnlineTools?: string[];
+  inPersonLocation?: InPersonLocation;
+  verifiedAt?: string;
+  joinedAt: string;
+}
+
+/**
+ * Anonymized patient matching profile stored in /matchingProfiles/{uid} without PII (no email/phone).
+ */
+export interface MatchingProfile {
+  id: string;
+  patientId: string;
+  displayInitials: string;
+  patientProfile: PatientMatchingProfile;
+  updatedAt: string;
+}
+
+export interface PatientInvite {
+  id: string;
+  professionalId: string;
+  professionalName: string;
+  patientId: string;
+  patientName: string;
+  message: string;
+  proposedDate?: string;
+  proposedTime?: string;
+  profileLink: string;
+  status: 'pending' | 'accepted' | 'declined';
+  createdAt: string;
+}
+
+export interface ClinicCheckin {
+  id: string;
+  unitId: string;
+  unitOwnerId?: string;
+  unitTradeName: string;
+  patientId?: string;
+  patientName: string;
+  patientPhone?: string;
+  targetProfessionalName: string;
+  createdAt: string;
 }
 
 export interface AvailabilitySlot {

@@ -7,7 +7,7 @@ import {
   EVOLUTION_SCALE_MAP,
   RECORD_STATUS_LABELS,
 } from '../../types/psychologicalRecord';
-import { formatDateBR } from '../../utils/dateUtils';
+import { formatDateBR, getLocalDateYYYYMMDD } from '../../utils/dateUtils';
 import {
   TrendingUp,
   Award,
@@ -576,7 +576,7 @@ export const PatientJourneyD3Chart: React.FC<PatientJourneyD3ChartProps> = ({
       title: newMilestoneTitle.trim(),
       description: newMilestoneDesc.trim() || 'Marco terapêutico alcançado.',
       sessionNumber: Number(newMilestoneSession) || undefined,
-      date: new Date().toISOString().split('T')[0],
+      date: getLocalDateYYYYMMDD(),
       category: newMilestoneCat,
       achieved: true,
     };

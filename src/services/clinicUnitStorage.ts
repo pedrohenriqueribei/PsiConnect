@@ -7,13 +7,11 @@ import {
   getDoc,
   getDocs,
   deleteDoc,
-  updateDoc
 } from 'firebase/firestore';
 
 const STORAGE_KEY = 'psiconnect_clinic_units_v1';
 const FIRESTORE_COLLECTION = 'clinicUnits';
 
-// Curated high-resolution clinic photos for optional quick selection
 export const SAMPLE_CLINIC_PHOTOS: ClinicUnitPhoto[] = [
   {
     id: 'sample_fachada_1',
@@ -42,7 +40,7 @@ export const SAMPLE_CLINIC_PHOTOS: ClinicUnitPhoto[] = [
     category: 'recepcao',
     url: 'https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=1000&q=80',
     label: 'Balcão de Check-in e Atendimento Acolhedor',
-    highlightTag: 'Wi-Fi 5G & Água',
+    highlightTag: 'Wi-Fi & Água',
   },
   {
     id: 'sample_consultorio_1',
@@ -108,8 +106,8 @@ class ClinicUnitStorageService {
           return cleaned;
         }
       }
-    } catch (err) {
-      console.warn('Erro ao ler clinic units do localStorage:', err);
+    } catch {
+      // ignore storage errors
     }
 
     this.inMemoryCache = [];
@@ -119,6 +117,27 @@ class ClinicUnitStorageService {
   public getClinicUnitById(id: string): ClinicUnit | undefined {
     const list = this.getClinicUnits();
     return list.find(u => u.id === id);
+  }
+
+  public async fetchClinicUnitByIdFromFirestore(id: string): Promise<ClinicUnit | undefined> {
+    const cached = this.getClinicUnitById(id);
+    if (cached) return cached;
+    try {
+      const snap = await getDoc(doc(db, FIRESTORE_COLLECTION, id));
+      if (snap.exists()) {
+        const unit = snap.data() as ClinicUnit;
+        if (!REMOVED_SEED_UNIT_IDS.has(unit.id)) {
+          const current = this.getClinicUnits();
+          const updated = [unit, ...current.filter(u => u.id !== unit.id)];
+          this.inMemoryCache = updated;
+          this.persistLocally(updated);
+          return unit;
+        }
+      }
+    } catch {
+      // handled cleanly by caller
+    }
+    return undefined;
   }
 
   public async fetchClinicUnitsFromFirestore(): Promise<ClinicUnit[]> {
@@ -131,10 +150,9 @@ class ClinicUnitStorageService {
       this.inMemoryCache = remoteUnits;
       this.persistLocally(remoteUnits);
       return remoteUnits;
-    } catch (err) {
-      console.warn('Aviso ao consultar Firestore para clinicUnits:', err);
+    } catch {
+      return this.getClinicUnits();
     }
-    return this.getClinicUnits();
   }
 
   public async saveClinicUnit(unit: ClinicUnit): Promise<ClinicUnit> {
@@ -142,11 +160,11 @@ class ClinicUnitStorageService {
     const existingIndex = list.findIndex(u => u.id === unit.id);
     let updatedList: ClinicUnit[];
 
-    const unitToSave: ClinicUnit = {
+    const unitToSave: ClinicUnit = stripUndefinedDeep({
       ...unit,
       updatedAt: new Date().toISOString(),
       createdAt: unit.createdAt || new Date().toISOString(),
-    };
+    });
 
     if (existingIndex >= 0) {
       updatedList = [...list];
@@ -158,12 +176,11 @@ class ClinicUnitStorageService {
     this.inMemoryCache = updatedList;
     this.persistLocally(updatedList);
 
-    // Save to Firestore
     try {
       const docRef = doc(db, FIRESTORE_COLLECTION, unitToSave.id);
-      await setDoc(docRef, stripUndefinedDeep(unitToSave));
+      await setDoc(docRef, unitToSave);
     } catch (err) {
-      console.warn('Erro ao sincronizar unidade no Firestore (salvo localmente):', err);
+      handleFirestoreError(err, OperationType.WRITE, `${FIRESTORE_COLLECTION}/${unitToSave.id}`);
     }
 
     return unitToSave;
@@ -179,15 +196,15 @@ class ClinicUnitStorageService {
       const docRef = doc(db, FIRESTORE_COLLECTION, unitId);
       await deleteDoc(docRef);
     } catch (err) {
-      console.warn('Erro ao deletar unidade do Firestore:', err);
+      handleFirestoreError(err, OperationType.DELETE, `${FIRESTORE_COLLECTION}/${unitId}`);
     }
   }
 
   private persistLocally(units: ClinicUnit[]) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(units));
-    } catch (err) {
-      console.warn('Erro ao persistir clinic units no localStorage:', err);
+    } catch {
+      // ignore quota errors
     }
   }
 }

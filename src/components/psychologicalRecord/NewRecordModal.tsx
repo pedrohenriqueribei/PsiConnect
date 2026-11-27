@@ -8,6 +8,7 @@ import { recordSecurity } from '../../services/recordSecurity';
 import { storage } from '../../services/storage';
 import { User } from '../../types';
 import { maskPhone, maskCPF } from '../../utils/maskUtils';
+import { getLocalDateYYYYMMDD } from '../../utils/dateUtils';
 import {
   X,
   Shield,
@@ -69,7 +70,7 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
   // 5. Demanda Inicial
   const [chiefComplaint, setChiefComplaint] = useState('');
   const [reasonForCare, setReasonForCare] = useState('');
-  const [treatmentStartDate, setTreatmentStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [treatmentStartDate, setTreatmentStartDate] = useState(getLocalDateYYYYMMDD());
   const [referral, setReferral] = useState('');
 
   // 6. Histórico

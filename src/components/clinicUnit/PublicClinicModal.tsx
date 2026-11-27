@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ClinicUnit } from '../../types/clinicUnit';
 import { maskCNPJ, maskPhone, maskCEP } from '../../utils/maskUtils';
+import { storage } from '../../services/storage';
 import { ClinicMapView } from './ClinicMapView';
 import {
   Building2,
@@ -37,14 +38,36 @@ export const PublicClinicModal: React.FC<PublicClinicModalProps> = ({
   const [patientPhone, setPatientPhone] = useState('');
   const [selectedProfessional, setSelectedProfessional] = useState(unit.technicalLeadName);
   const [checkinSuccess, setCheckinSuccess] = useState(false);
+  const [isSubmittingCheckin, setIsSubmittingCheckin] = useState(false);
+  const [checkinError, setCheckinError] = useState('');
   const [activePhotoIdx, setActivePhotoIdx] = useState(0);
 
   if (!isOpen) return null;
 
-  const handleConfirmCheckin = (e: React.FormEvent) => {
+  const handleConfirmCheckin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!patientName.trim()) return;
-    setCheckinSuccess(true);
+    setIsSubmittingCheckin(true);
+    setCheckinError('');
+    try {
+      await storage.createClinicCheckin({
+        unitId: unit.id,
+        unitOwnerId: unit.createdByUserId,
+        unitTradeName: unit.tradeName,
+        patientName: patientName.trim(),
+        patientPhone: patientPhone.trim() || undefined,
+        targetProfessionalName: selectedProfessional,
+      });
+      setCheckinSuccess(true);
+    } catch (err) {
+      setCheckinError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível registrar seu check-in no momento.'
+      );
+    } finally {
+      setIsSubmittingCheckin(false);
+    }
   };
 
   const cleanWhatsapp = unit.receptionWhatsapp?.replace(/\D/g, '') || '';
@@ -179,13 +202,19 @@ export const PublicClinicModal: React.FC<PublicClinicModalProps> = ({
                   </div>
                 </div>
 
+                {checkinError && (
+                  <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs">
+                    {checkinError}
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  disabled={!patientName.trim()}
+                  disabled={!patientName.trim() || isSubmittingCheckin}
                   className="w-full py-3 px-4 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-bold shadow-xs transition-colors flex items-center justify-center gap-2 mt-4 disabled:opacity-50"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Confirmar Chegada na Recepção</span>
+                  <span>{isSubmittingCheckin ? 'Registrando chegada...' : 'Confirmar Chegada na Recepção'}</span>
                 </button>
               </form>
             ) : (
@@ -213,11 +242,13 @@ export const PublicClinicModal: React.FC<PublicClinicModalProps> = ({
                       <Wifi className="w-3.5 h-3.5 text-sky-600" />
                       <span>Wi-Fi dos Pacientes</span>
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Rede: <span className="font-mono font-bold text-slate-700 dark:text-slate-300">Psiconnect_Recepcao</span>
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Senha: <span className="font-mono font-bold text-slate-700 dark:text-slate-300">acolher2026</span>
+                    {unit.guestWifiName && (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Rede: <span className="font-mono font-bold text-slate-700 dark:text-slate-300">{unit.guestWifiName}</span>
+                      </p>
+                    )}
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                      {unit.guestWifiNote || 'Solicite os dados de acesso na recepção presencial.'}
                     </p>
                   </div>
 

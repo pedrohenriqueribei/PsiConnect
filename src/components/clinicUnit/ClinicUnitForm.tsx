@@ -18,6 +18,7 @@ import { processImageFile, processClinicPhotoFile } from '../../utils/imageUtils
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { SAMPLE_CLINIC_PHOTOS } from '../../services/clinicUnitStorage';
 import { resolveCoordinatesFromCep } from '../../services/clinicMapService';
+import { uploadMediaToStorage } from '../../services/firebase';
 import {
   Building2,
   FileText,
@@ -117,6 +118,8 @@ export const ClinicUnitForm: React.FC<ClinicUnitFormProps> = ({
 
   // Form State
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [showSamplePhotoSelector, setShowSamplePhotoSelector] = useState(false);
 
@@ -184,14 +187,21 @@ export const ClinicUnitForm: React.FC<ClinicUnitFormProps> = ({
 
     setIsProcessingPhoto(true);
     setPhotoFeedback(null);
+    setPhotoError(null);
     try {
+      const unitFolder = initialUnit?.id || `draft_${currentUser.id}`;
       const newPhotos: ClinicUnitPhoto[] = [];
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         const dataUrl = await processClinicPhotoFile(file, 1200, 0.85);
+        const photoId = `photo_${Date.now()}_${i}`;
+        const storageUrl = await uploadMediaToStorage(
+          `clinicUnits/${unitFolder}/${photoId}.jpg`,
+          dataUrl
+        );
         newPhotos.push({
-          id: `photo_${Date.now()}_${i}`,
-          url: dataUrl,
+          id: photoId,
+          url: storageUrl,
           category: photoCategory,
           label: getCategoryLabel(photoCategory),
           isCover: photos.length === 0 && i === 0,
@@ -200,9 +210,8 @@ export const ClinicUnitForm: React.FC<ClinicUnitFormProps> = ({
       setPhotos(prev => [...prev, ...newPhotos]);
       setPhotoFeedback(`${newPhotos.length} foto(s) adicionada(s) à categoria ${getCategoryLabel(photoCategory)}!`);
       setTimeout(() => setPhotoFeedback(null), 3500);
-    } catch (err: any) {
-      console.error('Erro ao processar foto:', err);
-      alert('Erro ao comprimir imagem. Tente uma imagem em formato JPG ou PNG.');
+    } catch {
+      setPhotoError('Não foi possível enviar a imagem. Tente uma foto em formato JPG ou PNG.');
     } finally {
       setIsProcessingPhoto(false);
     }
@@ -217,17 +226,31 @@ export const ClinicUnitForm: React.FC<ClinicUnitFormProps> = ({
     );
   };
 
-  const handleCameraCapture = (dataUrl: string) => {
-    const newPhoto: ClinicUnitPhoto = {
-      id: `photo_cam_${Date.now()}`,
-      url: dataUrl,
-      category: photoCategory,
-      label: getCategoryLabel(photoCategory),
-      isCover: photos.length === 0,
-    };
-    setPhotos(prev => [...prev, newPhoto]);
-    setPhotoFeedback(`Foto capturada com sucesso para ${getCategoryLabel(photoCategory)}!`);
-    setTimeout(() => setPhotoFeedback(null), 3500);
+  const handleCameraCapture = async (dataUrl: string) => {
+    setIsProcessingPhoto(true);
+    setPhotoError(null);
+    try {
+      const unitFolder = initialUnit?.id || `draft_${currentUser.id}`;
+      const photoId = `photo_cam_${Date.now()}`;
+      const storageUrl = await uploadMediaToStorage(
+        `clinicUnits/${unitFolder}/${photoId}.jpg`,
+        dataUrl
+      );
+      const newPhoto: ClinicUnitPhoto = {
+        id: photoId,
+        url: storageUrl,
+        category: photoCategory,
+        label: getCategoryLabel(photoCategory),
+        isCover: photos.length === 0,
+      };
+      setPhotos(prev => [...prev, newPhoto]);
+      setPhotoFeedback(`Foto capturada com sucesso para ${getCategoryLabel(photoCategory)}!`);
+      setTimeout(() => setPhotoFeedback(null), 3500);
+    } catch {
+      setPhotoError('Erro ao salvar a foto capturada. Tente novamente.');
+    } finally {
+      setIsProcessingPhoto(false);
+    }
   };
 
   const handleRemovePhoto = (photoId: string) => {
@@ -288,6 +311,8 @@ export const ClinicUnitForm: React.FC<ClinicUnitFormProps> = ({
       const clean = cnpj.replace(/\D/g, '');
       if (clean.length !== 14) {
         errors.cnpj = 'O CNPJ deve conter 14 dígitos.';
+      } else if (!isValidCNPJ(cnpj)) {
+        errors.cnpj = 'CNPJ inválido. Verifique os dígitos verificadores.';
       }
     }
 
@@ -347,6 +372,7 @@ export const ClinicUnitForm: React.FC<ClinicUnitFormProps> = ({
       return;
     }
 
+    setSubmitError(null);
     setIsSubmitting(true);
     try {
       const resolvedCoords = await resolveCoordinatesFromCep(zipCode.trim(), {
@@ -384,9 +410,13 @@ export const ClinicUnitForm: React.FC<ClinicUnitFormProps> = ({
       };
 
       await onSave(unitData);
-    } catch (err: any) {
-      console.error('Erro ao salvar unidade clínica:', err);
-      alert('Ocorreu um erro ao salvar a unidade clínica. Tente novamente.');
+    } catch (err: unknown) {
+      setSubmitError(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Ocorreu um erro ao salvar a unidade clínica. Tente novamente.'
+      );
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
       setIsSubmitting(false);
     }
@@ -418,6 +448,25 @@ export const ClinicUnitForm: React.FC<ClinicUnitFormProps> = ({
           <span>Cancelar</span>
         </button>
       </div>
+
+      {(submitError || photoError) && (
+        <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+            <span>{submitError || photoError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSubmitError(null);
+              setPhotoError(null);
+            }}
+            className="text-rose-600 hover:text-rose-800"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-10">
         {/* ============================================================== */}
