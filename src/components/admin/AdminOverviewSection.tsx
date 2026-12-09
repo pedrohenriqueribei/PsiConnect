@@ -39,6 +39,7 @@ const AUDIT_ACTION_LABELS: Record<AdminAuditLog['action'], string> = {
   delete_testimonial: 'Avaliação moderada',
   grant_admin: 'Admin autorizado',
   revoke_admin: 'Admin revogado',
+  reset_user_password: 'Redefinição de senha enviada',
 };
 
 export const AdminOverviewSection: React.FC<AdminOverviewSectionProps> = ({

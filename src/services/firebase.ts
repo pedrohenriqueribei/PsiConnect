@@ -25,6 +25,7 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
 // Initialize Auth
 export const auth = getAuth(app);
+auth.languageCode = 'pt-BR';
 export const googleProvider = new GoogleAuthProvider();
 
 // Initialize Firebase Storage

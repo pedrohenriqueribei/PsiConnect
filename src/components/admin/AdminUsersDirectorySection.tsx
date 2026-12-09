@@ -1,24 +1,72 @@
 import React, { useMemo, useState } from 'react';
-import { Search, X, UserCheck } from 'lucide-react';
+import { Search, X, UserCheck, KeyRound, CheckCircle2, AlertCircle } from 'lucide-react';
 import {
   User,
   isProfessionalRole,
   PROFESSIONAL_TYPES_CONFIG,
   ProfessionalType,
 } from '../../types';
+import { adminService } from '../../services/adminService';
 
 interface AdminUsersDirectorySectionProps {
+  adminUid: string;
+  adminEmail: string;
   productionUsers: User[];
+  onRefresh?: () => Promise<void>;
 }
 
 type DirectoryFilter = 'all' | 'patients' | 'professionals' | 'pending' | 'rejected';
 
 export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProps> = ({
+  adminUid,
+  adminEmail,
   productionUsers,
+  onRefresh,
 }) => {
   const [filter, setFilter] = useState<DirectoryFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
+  const [confirmResetPassword, setConfirmResetPassword] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+
+  const openInspector = (u: User) => {
+    setSelectedUser(u);
+    setConfirmResetPassword(false);
+    setResetBusy(false);
+    setResetFeedback(null);
+  };
+
+  const closeInspector = () => {
+    setSelectedUser(null);
+    setConfirmResetPassword(false);
+    setResetBusy(false);
+    setResetFeedback(null);
+  };
+
+  const handleSendPasswordReset = async () => {
+    if (!selectedUser) return;
+    setResetBusy(true);
+    setResetFeedback(null);
+    try {
+      await adminService.sendUserPasswordReset(selectedUser, adminUid, adminEmail);
+      setConfirmResetPassword(false);
+      setResetFeedback({
+        type: 'success',
+        msg: `E-mail de redefinição de senha enviado para ${selectedUser.email}.`,
+      });
+      if (onRefresh) {
+        void onRefresh();
+      }
+    } catch (err) {
+      setResetFeedback({
+        type: 'error',
+        msg: err instanceof Error ? err.message : 'Erro ao enviar e-mail de redefinição de senha.',
+      });
+    } finally {
+      setResetBusy(false);
+    }
+  };
 
   const summary = useMemo(() => {
     const professionals = productionUsers.filter(u => isProfessionalRole(u.role)).length;
@@ -215,7 +263,7 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
                       <td className="py-3 px-4 text-right">
                         <button
                           type="button"
-                          onClick={() => setSelectedUser(u)}
+                          onClick={() => openInspector(u)}
                           className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
                         >
                           Inspecionar
@@ -235,7 +283,7 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
         <div
           className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={e => {
-            if (e.target === e.currentTarget) setSelectedUser(null);
+            if (e.target === e.currentTarget) closeInspector();
           }}
         >
           <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xl">
@@ -248,7 +296,7 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedUser(null)}
+                onClick={closeInspector}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -293,6 +341,71 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
                   <p className="text-slate-700 dark:text-slate-300 leading-relaxed">{selectedUser.bio}</p>
                 </div>
               )}
+
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+                {resetFeedback && (
+                  <div
+                    className={`p-3 rounded-lg border text-xs font-medium flex items-center gap-2 ${
+                      resetFeedback.type === 'success'
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                        : 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                    }`}
+                  >
+                    {resetFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{resetFeedback.msg}</span>
+                  </div>
+                )}
+
+                {confirmResetPassword ? (
+                  <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 space-y-2.5">
+                    <p className="text-amber-900 dark:text-amber-200 leading-relaxed">
+                      Enviar link oficial de redefinição de senha para{' '}
+                      <strong className="font-semibold break-all">{selectedUser.email}</strong>?
+                    </p>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={resetBusy}
+                        onClick={() => setConfirmResetPassword(false)}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resetBusy}
+                        onClick={() => void handleSendPasswordReset()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        <span>{resetBusy ? 'Enviando...' : 'Confirmar Envio'}</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-slate-500 dark:text-slate-400">
+                      Acesso e segurança da conta
+                    </span>
+                    <button
+                      type="button"
+                      disabled={resetBusy || !selectedUser.email}
+                      onClick={() => {
+                        setResetFeedback(null);
+                        setConfirmResetPassword(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-xs font-semibold text-amber-800 dark:text-amber-300 transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      <span>Resetar Senha</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

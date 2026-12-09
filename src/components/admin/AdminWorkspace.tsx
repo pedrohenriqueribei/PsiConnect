@@ -343,7 +343,12 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
               onRefresh={refreshAll}
             />
           ) : activeSection === 'users' ? (
-            <AdminUsersDirectorySection productionUsers={productionUsers} />
+            <AdminUsersDirectorySection
+              adminUid={user.id}
+              adminEmail={user.email}
+              productionUsers={productionUsers}
+              onRefresh={refreshAll}
+            />
           ) : activeSection === 'units_moderation' ? (
             <AdminUnitsModerationSection
               adminUid={user.id}

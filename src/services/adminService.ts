@@ -2,8 +2,11 @@ import {
   AdminAccount,
   AdminAuditAction,
   AdminAuditLog,
+  DEFAULT_EMAIL_TEMPLATES,
   DEFAULT_PLATFORM_CONFIG,
+  EmailTemplateKey,
   PlatformConfig,
+  PlatformEmailTemplates,
   ADMIN_BOOTSTRAP_EMAIL,
   ProfessionalType,
   User,
@@ -12,7 +15,7 @@ import {
 import { ContactInquiry } from '../types/contact';
 import { ClinicUnit } from '../types/clinicUnit';
 import { PatientTestimonial } from '../types';
-import { db, auth, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
+import { db, auth, sendPasswordResetEmail, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
 import {
   collection,
   deleteDoc,
@@ -36,13 +39,43 @@ function isExcludedAdminUser(u: Partial<User>): boolean {
   return false;
 }
 
+function normalizeEmailTemplates(
+  raw?: Partial<PlatformEmailTemplates>
+): PlatformEmailTemplates {
+  const keys: EmailTemplateKey[] = [
+    'passwordReset',
+    'emailVerification',
+    'welcome',
+    'professionalApproval',
+    'appointmentConfirmation',
+  ];
+  const result = {} as PlatformEmailTemplates;
+  for (const k of keys) {
+    const fallback = DEFAULT_EMAIL_TEMPLATES[k];
+    const incoming = raw?.[k];
+    const subject = (incoming?.subject ?? '').trim().slice(0, 200);
+    const body = (incoming?.body ?? '').trim().slice(0, 4000);
+    result[k] = {
+      subject: subject || fallback.subject,
+      body: body || fallback.body,
+    };
+  }
+  return result;
+}
+
 class AdminService {
   // --- Platform Config ---
   async fetchPlatformConfig(): Promise<PlatformConfig> {
     try {
       const snap = await getDoc(PLATFORM_CONFIG_DOC);
       if (snap.exists()) {
-        return { ...DEFAULT_PLATFORM_CONFIG, ...(snap.data() as Partial<PlatformConfig>), id: 'global' };
+        const data = snap.data() as Partial<PlatformConfig>;
+        return {
+          ...DEFAULT_PLATFORM_CONFIG,
+          ...data,
+          id: 'global',
+          emailTemplates: normalizeEmailTemplates(data.emailTemplates),
+        };
       }
       return DEFAULT_PLATFORM_CONFIG;
     } catch {
@@ -57,9 +90,13 @@ class AdminService {
   ): Promise<PlatformConfig> {
     const payload: PlatformConfig = stripUndefinedDeep({
       ...config,
+      platformName: (config.platformName || DEFAULT_PLATFORM_CONFIG.platformName).trim().slice(0, 80),
+      supportEmail: (config.supportEmail || DEFAULT_PLATFORM_CONFIG.supportEmail).trim().slice(0, 150),
+      maintenanceBannerMessage: (config.maintenanceBannerMessage || '').slice(0, 500),
+      emailTemplates: normalizeEmailTemplates(config.emailTemplates),
       id: 'global',
       updatedAt: new Date().toISOString(),
-      updatedBy: adminEmail || adminUid,
+      updatedBy: (adminEmail || adminUid).slice(0, 150),
     });
     try {
       await setDoc(PLATFORM_CONFIG_DOC, payload, { merge: true });
@@ -69,7 +106,7 @@ class AdminService {
         action: 'update_platform_config',
         targetId: 'global',
         targetLabel: 'Configurações Globais',
-        details: `Atualizou configurações da plataforma (cadastro paciente: ${payload.allowPatientRegistration ? 'ativo' : 'pausado'}, cadastro profissional: ${payload.allowProfessionalRegistration ? 'ativo' : 'pausado'}, atendimento social: ${payload.socialCareEnabled ? 'ativo' : 'pausado'}).`,
+        details: `Atualizou configurações da plataforma e modelos de e-mail (cadastro paciente: ${payload.allowPatientRegistration ? 'ativo' : 'pausado'}, cadastro profissional: ${payload.allowProfessionalRegistration ? 'ativo' : 'pausado'}, atendimento social: ${payload.socialCareEnabled ? 'ativo' : 'pausado'}).`,
       });
       return payload;
     } catch (err) {
@@ -273,6 +310,50 @@ class AdminService {
       details: `Recusou solicitação profissional. Motivo: ${reason}`,
     });
     return updated;
+  }
+
+  async sendUserPasswordReset(
+    targetUser: User,
+    adminUid: string,
+    adminEmail: string
+  ): Promise<void> {
+    const cleanEmail = targetUser.email?.trim();
+    if (!cleanEmail) {
+      throw new Error('O usuário selecionado não possui um e-mail cadastrado.');
+    }
+
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      switch (code) {
+        case 'auth/user-not-found':
+          throw new Error('Nenhuma conta de autenticação encontrada para este e-mail.');
+        case 'auth/invalid-email':
+          throw new Error('O endereço de e-mail do usuário é inválido.');
+        case 'auth/too-many-requests':
+          throw new Error('Muitas solicitações seguidas. Aguarde alguns minutos e tente novamente.');
+        case 'auth/operation-not-allowed':
+          throw new Error('O provedor de E-mail/Senha não está ativado no Firebase Authentication.');
+        case 'auth/network-request-failed':
+          throw new Error('Falha de conexão com a rede. Verifique sua internet e tente novamente.');
+        default:
+          throw new Error(
+            err instanceof Error && err.message
+              ? err.message
+              : 'Não foi possível enviar o e-mail de redefinição de senha.'
+          );
+      }
+    }
+
+    await this.recordAuditLog({
+      adminUid,
+      adminEmail,
+      action: 'reset_user_password',
+      targetId: targetUser.id,
+      targetLabel: `${targetUser.name} (${cleanEmail})`,
+      details: `Enviou link de redefinição de senha para ${cleanEmail}.`,
+    });
   }
 
   // --- Support / Contact Inquiries ---

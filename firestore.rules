@@ -958,15 +958,44 @@ service cloud.firestore {
     // =========================================================================
     // 22. /platformConfig/{configId} (Global Platform Configuration)
     // =========================================================================
+    function isValidEmailTemplateItem(tpl) {
+      return tpl is map
+        && tpl.keys().hasAll(['subject', 'body'])
+        && tpl.keys().hasOnly(['subject', 'body'])
+        && tpl.subject is string && tpl.subject.size() >= 1 && tpl.subject.size() <= 200
+        && tpl.body is string && tpl.body.size() >= 1 && tpl.body.size() <= 4000;
+    }
+
+    function isValidEmailTemplatesMap(templates) {
+      let allowedTemplates = [
+        'passwordReset', 'emailVerification', 'welcome',
+        'professionalApproval', 'appointmentConfirmation'
+      ];
+      return templates is map
+        && templates.keys().hasOnly(allowedTemplates)
+        && (!('passwordReset' in templates) || isValidEmailTemplateItem(templates.passwordReset))
+        && (!('emailVerification' in templates) || isValidEmailTemplateItem(templates.emailVerification))
+        && (!('welcome' in templates) || isValidEmailTemplateItem(templates.welcome))
+        && (!('professionalApproval' in templates) || isValidEmailTemplateItem(templates.professionalApproval))
+        && (!('appointmentConfirmation' in templates) || isValidEmailTemplateItem(templates.appointmentConfirmation));
+    }
+
     function isValidPlatformConfigSchema(data, configId) {
-      let allowedKeys = [
+      let requiredKeys = [
         'id', 'platformName', 'supportEmail', 'allowPatientRegistration',
         'allowProfessionalRegistration', 'requireManualProfessionalApproval',
         'socialCareEnabled', 'maxSessionHourlyRate', 'defaultSessionDuration',
         'maintenanceBannerEnabled', 'maintenanceBannerMessage',
         'updatedAt', 'updatedBy'
       ];
-      return data.keys().hasAll(allowedKeys)
+      let allowedKeys = [
+        'id', 'platformName', 'supportEmail', 'allowPatientRegistration',
+        'allowProfessionalRegistration', 'requireManualProfessionalApproval',
+        'socialCareEnabled', 'maxSessionHourlyRate', 'defaultSessionDuration',
+        'maintenanceBannerEnabled', 'maintenanceBannerMessage',
+        'emailTemplates', 'updatedAt', 'updatedBy'
+      ];
+      return data.keys().hasAll(requiredKeys)
         && data.keys().hasOnly(allowedKeys)
         && data.id == configId
         && data.platformName is string && data.platformName.size() >= 1 && data.platformName.size() <= 80
@@ -979,6 +1008,7 @@ service cloud.firestore {
         && data.defaultSessionDuration is number && data.defaultSessionDuration >= 15 && data.defaultSessionDuration <= 240
         && data.maintenanceBannerEnabled is bool
         && data.maintenanceBannerMessage is string && data.maintenanceBannerMessage.size() <= 500
+        && (!('emailTemplates' in data) || isValidEmailTemplatesMap(data.emailTemplates))
         && data.updatedAt is string && data.updatedAt.size() <= 60
         && data.updatedBy is string && data.updatedBy.size() <= 150;
     }
@@ -1003,7 +1033,8 @@ service cloud.firestore {
       let validActions = [
         'approve_professional', 'reject_professional', 'revoke_professional',
         'update_platform_config', 'update_contact_inquiry', 'delete_contact_inquiry',
-        'delete_clinic_unit', 'delete_testimonial', 'grant_admin', 'revoke_admin'
+        'delete_clinic_unit', 'delete_testimonial', 'grant_admin', 'revoke_admin',
+        'reset_user_password'
       ];
       return data.keys().hasAll(['id', 'adminUid', 'adminEmail', 'action', 'details', 'createdAt'])
         && data.keys().hasOnly(allowedKeys)

@@ -214,6 +214,7 @@ describe('PsiConnect Firestore Rules Static Security & Dirty Dozen Verification'
     expect(rulesContent).not.toMatch(/allow\s+(?:get|list|read)\s*:\s*if\s+isSignedIn\(\)\s*;/);
     expect(rulesContent).toContain('request.auth.uid in resource.data.participantIds');
     expect(rulesContent).toContain('!(resource.data.status in [\'completed\', \'cancelled\'])');
+    expect(rulesContent).toContain('isValidEmailTemplatesMap(data.emailTemplates)');
   });
 });
 

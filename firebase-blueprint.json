@@ -469,6 +469,7 @@
         "defaultSessionDuration": { "type": "number" },
         "maintenanceBannerEnabled": { "type": "boolean" },
         "maintenanceBannerMessage": { "type": "string", "maxLength": 500 },
+        "emailTemplates": { "type": "object", "description": "Editable default email subject and body templates for password reset and platform notifications" },
         "updatedAt": { "type": "string" },
         "updatedBy": { "type": "string", "maxLength": 150 }
       },
@@ -494,7 +495,8 @@
             "delete_clinic_unit",
             "delete_testimonial",
             "grant_admin",
-            "revoke_admin"
+            "revoke_admin",
+            "reset_user_password"
           ]
         },
         "targetId": { "type": "string", "maxLength": 128 },
