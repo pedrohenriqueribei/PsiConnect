@@ -11,6 +11,7 @@
 8. **Mood Tracker & Patient Invites Isolation**: Mood entries (`/moodEntries/{entryId}`) are strictly readable and writable ONLY by `patientId == request.auth.uid`. Invites (`/patientInvites/{inviteId}`) are readable only by the sending professional or target patient.
 9. **Chat Message Integrity**: Live chat messages (`/messages/{messageId}`) can only be authored with `senderId == request.auth.uid` and are immutable after creation.
 10. **Clinic Units & Reception Check-ins**: Clinic units (`/clinicUnits/{unitId}`) can only be modified or deleted by `createdByUserId == request.auth.uid`. Digital check-ins (`/clinicCheckins/{checkinId}`) are write-once and readable only by the owning clinic professional (`unitOwnerId == request.auth.uid`) or the checking-in patient (`patientId == request.auth.uid`).
+11. **Isolated Admin Plane (`/admin`)**: Administrator accounts live exclusively in `/admins/{adminUid}` and NEVER in `/users/{userId}` as `patient` or `professional`. Global platform settings (`/platformConfig/global`) are writable only by verified admins, and administrative audit logs (`/adminAuditLogs/{logId}`) are append-only (`update, delete: if false`).
 
 ---
 

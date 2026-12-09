@@ -5,8 +5,19 @@ import { Navbar } from './components/Navbar';
 import { AuthModal } from './components/AuthModal';
 import { LandingHero } from './components/LandingHero';
 import { PatientMatchingModal } from './components/PatientMatchingModal';
-import { Appointment, isProfessionalRole, UserRole, User } from './types';
-import { CheckCircle2, MailCheck, AlertCircle, RefreshCw } from 'lucide-react';
+import {
+  Appointment,
+  isProfessionalRole,
+  isAdminRole,
+  UserRole,
+  User,
+  PROFESSIONAL_TYPES_CONFIG,
+  ProfessionalType,
+  AdminSection,
+  PlatformConfig,
+  DEFAULT_PLATFORM_CONFIG,
+} from './types';
+import { CheckCircle2, MailCheck, AlertCircle, RefreshCw, Clock, Wrench } from 'lucide-react';
 import { clinicalFormStorage } from './services/clinicalFormStorage';
 import { ClinicalForm, FormDispatch } from './types/clinicalForm';
 import { FormFillModal } from './components/clinicalForms/FormFillModal';
@@ -19,6 +30,7 @@ import { ArticleModal } from './components/ArticleModal';
 import { KNOWLEDGE_ARTICLES, KnowledgeArticle } from './data/knowledgeArticles';
 import type { AuthRedirectContext } from './components/LoginPage';
 import { storage } from './services/storage';
+import { adminService } from './services/adminService';
 
 const PsychologistDashboard = lazy(() =>
   import('./components/PsychologistDashboard').then(m => ({ default: m.PsychologistDashboard }))
@@ -38,9 +50,46 @@ const PublicProfessionalProfile = lazy(() =>
 const LoginPage = lazy(() =>
   import('./components/LoginPage').then(m => ({ default: m.LoginPage }))
 );
-const AdminVerificationPanel = lazy(() =>
-  import('./components/AdminVerificationPanel').then(m => ({ default: m.AdminVerificationPanel }))
+const AdminPortal = lazy(() =>
+  import('./components/admin/AdminPortal').then(m => ({ default: m.AdminPortal }))
 );
+
+const isAdminPathname = (pathname: string): boolean => {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase() || '/';
+  return (
+    clean === '/admin' ||
+    clean.startsWith('/admin/') ||
+    clean === '/admin-verificacao' ||
+    clean.startsWith('/admin-verificacao/')
+  );
+};
+
+const resolveAdminSectionFromPathname = (pathname: string): AdminSection => {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase();
+  if (clean === '/admin/verificacoes' || clean === '/admin-verificacao') return 'verifications';
+  if (clean === '/admin/usuarios') return 'users';
+  if (clean === '/admin/unidades') return 'units_moderation';
+  if (clean === '/admin/suporte') return 'support';
+  if (clean === '/admin/configuracoes') return 'settings';
+  return 'overview';
+};
+
+const getPathForAdminSection = (section: AdminSection): string => {
+  switch (section) {
+    case 'verifications':
+      return '/admin/verificacoes';
+    case 'users':
+      return '/admin/usuarios';
+    case 'units_moderation':
+      return '/admin/unidades';
+    case 'support':
+      return '/admin/suporte';
+    case 'settings':
+      return '/admin/configuracoes';
+    default:
+      return '/admin';
+  }
+};
 
 const PENDING_REDIRECT_STORAGE_KEY = 'psiconnect_pending_redirect';
 
@@ -121,14 +170,10 @@ const getDefaultDashboardTab = (isProf: boolean): string => (isProf ? 'agenda' :
 
 const resolveTabForAuthState = (
   tab: string,
-  currentUser: User | null,
-  adminFlag = false
+  currentUser: User | null
 ): string => {
   if (currentUser) {
     const prof = isProfessionalRole(currentUser.role);
-    if (tab === 'admin') {
-      return adminFlag ? 'admin' : getDefaultDashboardTab(prof);
-    }
     if (tab === 'home' || tab === 'login') {
       return getDefaultDashboardTab(prof);
     }
@@ -146,11 +191,10 @@ const resolveTabForAuthState = (
 
 const resolveTabFromPathname = (
   pathname: string,
-  currentUser: User | null,
-  adminFlag = false
+  currentUser: User | null
 ): string => {
   if (extractProfessionalIdFromPath(pathname)) {
-    return resolveTabForAuthState('public-profile', currentUser, adminFlag);
+    return resolveTabForAuthState('public-profile', currentUser);
   }
 
   const clean = pathname.replace(/\/+$/, '').toLowerCase() || '/';
@@ -166,10 +210,6 @@ const resolveTabFromPathname = (
     case '/cadastro':
     case '/register':
       mapped = 'login';
-      break;
-    case '/admin':
-    case '/admin-verificacao':
-      mapped = 'admin';
       break;
     case '/painel':
     case '/dashboard':
@@ -237,7 +277,7 @@ const resolveTabFromPathname = (
       break;
   }
 
-  return resolveTabForAuthState(mapped, currentUser, adminFlag);
+  return resolveTabForAuthState(mapped, currentUser);
 };
 
 const getPathForTab = (
@@ -252,9 +292,6 @@ const getPathForTab = (
   }
   if (tab === 'login') {
     return '/login';
-  }
-  if (tab === 'admin') {
-    return '/admin-verificacao';
   }
 
   if (currentUser) {
@@ -300,8 +337,8 @@ const getPathForTab = (
   }
 };
 
-const MainApp: React.FC = () => {
-  const { user, role, isAdmin, emailVerified, resendVerificationEmail, refreshEmailVerification } = useAuth();
+const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig }) => {
+  const { user, role, emailVerified, resendVerificationEmail, refreshEmailVerification } = useAuth();
   const isProf = isProfessionalRole(role);
   const [verifyBannerMsg, setVerifyBannerMsg] = useState<string | null>(null);
   const [verifyBannerLoading, setVerifyBannerLoading] = useState(false);
@@ -325,7 +362,7 @@ const MainApp: React.FC = () => {
   const [loginPageRole, setLoginPageRole] = useState<UserRole>('patient');
 
   const [activeTab, setActiveTab] = useState<string>(() =>
-    resolveTabFromPathname(window.location.pathname, user, isAdmin)
+    resolveTabFromPathname(window.location.pathname, user)
   );
   const [navNonce, setNavNonce] = useState<number>(0);
   const [selectedArticle, setSelectedArticle] = useState<KnowledgeArticle | null>(null);
@@ -456,8 +493,12 @@ const MainApp: React.FC = () => {
         return;
       }
 
-      const fallbackTab = resolveTabFromPathname(activeRedirect.returnTo, loggedUser, isAdmin);
+      const fallbackTab = resolveTabFromPathname(activeRedirect.returnTo, loggedUser);
       handleNavigateTab(fallbackTab, loggedUser);
+      return;
+    }
+
+    if (loggedUser.isAdmin || isAdminRole(loggedUser.role)) {
       return;
     }
 
@@ -487,7 +528,7 @@ const MainApp: React.FC = () => {
       }
     }
 
-    const resolvedTab = resolveTabForAuthState(activeTab, user, isAdmin);
+    const resolvedTab = resolveTabForAuthState(activeTab, user);
     if (resolvedTab !== activeTab) {
       setActiveTab(resolvedTab);
     }
@@ -500,17 +541,18 @@ const MainApp: React.FC = () => {
         `${targetPath}${keepSearch}${window.location.hash}`
       );
     }
-  }, [user, activeTab, publicProfileId, isAdmin]);
+  }, [user, activeTab, publicProfileId]);
 
   // Sync browser Back/Forward navigation
   React.useEffect(() => {
     const handlePopState = () => {
+      if (isAdminPathname(window.location.pathname)) return;
       const nextProfId = extractProfessionalIdFromPath(window.location.pathname);
       setPublicProfileId(nextProfId);
       if (window.location.pathname.toLowerCase().startsWith('/login')) {
         setPendingAuthRedirect(readAuthRedirectFromLocationOrStorage());
       }
-      const nextTab = resolveTabFromPathname(window.location.pathname, user, isAdmin);
+      const nextTab = resolveTabFromPathname(window.location.pathname, user);
       setActiveTab(nextTab);
       setNavNonce(n => n + 1);
       const targetPath = getPathForTab(nextTab, user, nextProfId);
@@ -525,7 +567,7 @@ const MainApp: React.FC = () => {
     };
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [user, isAdmin]);
+  }, [user]);
 
   const handleNavigateTab = (tab: string, overrideUser?: User | null) => {
     if (tab === 'ethics') {
@@ -535,7 +577,7 @@ const MainApp: React.FC = () => {
       return;
     }
     const effectiveUser = overrideUser !== undefined ? overrideUser : user;
-    const resolvedTab = resolveTabForAuthState(tab, effectiveUser, isAdmin);
+    const resolvedTab = resolveTabForAuthState(tab, effectiveUser);
     const targetPath = getPathForTab(resolvedTab, effectiveUser, publicProfileId);
     if (window.location.pathname !== targetPath || window.location.search) {
       window.history.pushState(
@@ -609,6 +651,15 @@ const MainApp: React.FC = () => {
 
       {/* Main View Router */}
       <main className="flex-1">
+        {platformConfig.maintenanceBannerEnabled && platformConfig.maintenanceBannerMessage && (
+          <div className="bg-slate-900 dark:bg-slate-800 border-b border-slate-800 dark:border-slate-700 px-4 py-2 text-xs text-white">
+            <div className="max-w-7xl mx-auto flex items-center justify-center gap-2 text-center">
+              <Wrench className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              <span>{platformConfig.maintenanceBannerMessage}</span>
+            </div>
+          </div>
+        )}
+
         {user && !emailVerified && (
           <div className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
             <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -653,12 +704,66 @@ const MainApp: React.FC = () => {
           </div>
         )}
 
+        {user && !isProf && user.verificationStatus === 'pending' && (
+          <div className="bg-sky-50 dark:bg-sky-950/60 border-b border-sky-200 dark:border-sky-800 px-4 py-2.5 text-xs text-sky-950 dark:text-sky-100">
+            <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-start sm:items-center gap-2">
+                <Clock className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0 mt-0.5 sm:mt-0" />
+                <span>
+                  <strong>Cadastro Profissional em Análise:</strong>{' '}
+                  {emailVerified
+                    ? 'Seu e-mail já foi confirmado. '
+                    : 'Após confirmar seu e-mail, '}
+                  sua atuação como{' '}
+                  <strong>
+                    {PROFESSIONAL_TYPES_CONFIG[
+                      ((user.requestedRole || user.professionalType || 'psychologist') as ProfessionalType)
+                    ]?.label || 'Profissional'}
+                  </strong>{' '}
+                  aguarda homologação do administrador (validação de CRP/credenciais). Até lá, seu acesso permanece como paciente.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleNavigateTab('profile')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-sky-300 dark:border-sky-700 text-sky-900 dark:text-sky-200 font-semibold cursor-pointer"
+                >
+                  <span>Ver Solicitação</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {user && !isProf && user.verificationStatus === 'rejected' && (
+          <div className="bg-rose-50 dark:bg-rose-950/50 border-b border-rose-200 dark:border-rose-800 px-4 py-2.5 text-xs text-rose-900 dark:text-rose-200">
+            <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>
+                  <strong>Solicitação profissional não aprovada:</strong>{' '}
+                  {user.verificationRejectionReason || 'Verifique seus dados e registro profissional.'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleNavigateTab('profile')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0 cursor-pointer"
+              >
+                <span>Revisar no Perfil</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         <Suspense fallback={<div className="min-h-[45vh] flex items-center justify-center text-xs text-slate-500">Carregando módulo...</div>}>
           {activeTab === 'login' && !user ? (
             <LoginPage
               redirectContext={pendingAuthRedirect}
               initialMode={loginPageMode}
               initialRole={loginPageRole}
+              platformConfig={platformConfig}
               onLoginSuccess={loggedUser => handleAuthSuccessReturn(loggedUser)}
               onPatientRegistered={() => setPatientMatchingModalOpen(true)}
               onCancel={() => {
@@ -673,10 +778,6 @@ const MainApp: React.FC = () => {
                 }
                 handleNavigateTab('home');
               }}
-            />
-          ) : activeTab === 'admin' && user && isAdmin ? (
-            <AdminVerificationPanel
-              onBack={() => handleNavigateTab(getDefaultDashboardTab(isProf))}
             />
           ) : activeTab === 'public-profile' && publicProfileId ? (
             <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
@@ -856,11 +957,15 @@ const MainApp: React.FC = () => {
         onClose={() => setAuthModalOpen(false)}
         initialRole={initialAuthRole}
         initialMode={initialAuthMode}
+        platformConfig={platformConfig}
         onPatientRegistered={() => {
           setPatientMatchingModalOpen(true);
         }}
         onAuthSuccess={(loggedUser) => {
           const effectiveUser = loggedUser ?? user;
+          if (effectiveUser && (effectiveUser.isAdmin || isAdminRole(effectiveUser.role))) {
+            return;
+          }
           if (pendingAuthRedirect?.returnTo && effectiveUser) {
             handleAuthSuccessReturn(effectiveUser);
             return;
@@ -922,11 +1027,89 @@ const MainApp: React.FC = () => {
 };
 
 
+const AppRouter: React.FC = () => {
+  const { user, isAdmin, authReady } = useAuth();
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
+  const [adminRouteActive, setAdminRouteActive] = useState<boolean>(() =>
+    isAdminPathname(window.location.pathname)
+  );
+  const [adminSection, setAdminSection] = useState<AdminSection>(() =>
+    resolveAdminSectionFromPathname(window.location.pathname)
+  );
+
+  React.useEffect(() => {
+    void adminService.fetchPlatformConfig().then(setPlatformConfig);
+  }, []);
+
+  React.useEffect(() => {
+    const onPopState = () => {
+      const nextIsAdminPath = isAdminPathname(window.location.pathname);
+      setAdminRouteActive(nextIsAdminPath);
+      if (nextIsAdminPath) {
+        setAdminSection(resolveAdminSectionFromPathname(window.location.pathname));
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const isAuthenticatedAdmin = Boolean(user && (isAdmin || isAdminRole(user.role)));
+
+  // Any authenticated admin is ALWAYS isolated into /admin and never accesses production panels
+  React.useEffect(() => {
+    if (!authReady) return;
+    if (isAuthenticatedAdmin) {
+      const targetAdminPath = getPathForAdminSection(adminSection);
+      if (!isAdminPathname(window.location.pathname)) {
+        window.history.replaceState({ adminSection }, '', targetAdminPath);
+      }
+      if (!adminRouteActive) {
+        setAdminRouteActive(true);
+      }
+    }
+  }, [authReady, isAuthenticatedAdmin, adminSection, adminRouteActive]);
+
+  const handleNavigateAdminSection = (section: AdminSection) => {
+    setAdminSection(section);
+    const nextPath = getPathForAdminSection(section);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState({ adminSection: section }, '', nextPath);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleExitToProduction = () => {
+    setAdminRouteActive(false);
+    window.history.pushState({}, '', '/');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  if (adminRouteActive || isAuthenticatedAdmin) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 flex items-center justify-center text-xs">
+            Carregando ambiente administrativo...
+          </div>
+        }
+      >
+        <AdminPortal
+          activeSection={adminSection}
+          onNavigateSection={handleNavigateAdminSection}
+          onExitToProduction={handleExitToProduction}
+        />
+      </Suspense>
+    );
+  }
+
+  return <MainApp platformConfig={platformConfig} />;
+};
+
 export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <MainApp />
+        <AppRouter />
       </AuthProvider>
     </ThemeProvider>
   );

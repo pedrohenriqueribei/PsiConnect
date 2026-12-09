@@ -3,10 +3,12 @@ import {
   User,
   UserRole,
   ProfessionalType,
+  AdminAccount,
   ADMIN_BOOTSTRAP_EMAIL,
   isProfessionalRole,
 } from '../types';
 import { storage } from '../services/storage';
+import { adminService } from '../services/adminService';
 import { clinicalFormStorage } from '../services/clinicalFormStorage';
 import { psychologicalRecordStorage } from '../services/psychologicalRecordStorage';
 import { moodTrackerStorage } from '../services/moodTrackerStorage';
@@ -34,6 +36,7 @@ interface AuthContextType {
   user: User | null;
   role: UserRole | null;
   isAdmin: boolean;
+  authReady: boolean;
   emailVerified: boolean;
   firebaseUser: FirebaseUser | null;
   isAuthenticated: boolean;
@@ -45,6 +48,11 @@ interface AuthContextType {
   signInWithGoogle: (preferredRole?: UserRole) => Promise<{ success: boolean; error?: string; user?: User }>;
   logout: () => Promise<void>;
   updateProfile: (updatedData: Partial<User>) => void;
+  requestProfessionalVerification: (payload: {
+    professionalType: ProfessionalType;
+    registrationNumber?: string;
+    ministryOrChurch?: string;
+  }) => Promise<{ success: boolean; error?: string }>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -52,6 +60,8 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 function translateFirebaseAuthError(error: unknown): string {
   const code = (error as { code?: string })?.code || '';
   switch (code) {
+    case 'auth/operation-not-allowed':
+      return 'O login por E-mail e Senha não está ativado no Firebase Authentication deste projeto. Ative o provedor "E-mail/senha" no Firebase Console (Authentication > Sign-in method) ou utilize o botão "Continuar com o Google".';
     case 'auth/email-already-in-use':
       return 'Este e-mail já está cadastrado. Tente fazer login ou recuperar sua senha.';
     case 'auth/invalid-email':
@@ -62,10 +72,18 @@ function translateFirebaseAuthError(error: unknown): string {
     case 'auth/wrong-password':
     case 'auth/invalid-credential':
       return 'E-mail ou senha incorretos. Verifique seus dados ou recupere sua senha.';
+    case 'auth/user-disabled':
+      return 'Esta conta foi desativada. Entre em contato com o suporte.';
     case 'auth/too-many-requests':
       return 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.';
     case 'auth/popup-closed-by-user':
       return 'A janela de login com Google foi fechada antes da conclusão.';
+    case 'auth/popup-blocked':
+      return 'O navegador bloqueou o pop-up de login com Google. Permita pop-ups para este site e tente novamente.';
+    case 'auth/unauthorized-domain':
+      return 'Este domínio não está autorizado no Firebase Authentication. Adicione-o em Authentication > Settings > Authorized domains.';
+    case 'auth/account-exists-with-different-credential':
+      return 'Já existe uma conta com este e-mail vinculada a outro método de login (ex.: Google).';
     case 'auth/network-request-failed':
       return 'Falha de conexão com a rede. Verifique sua internet.';
     default:
@@ -73,39 +91,97 @@ function translateFirebaseAuthError(error: unknown): string {
   }
 }
 
-async function resolveAdminStatus(fbUser: FirebaseUser): Promise<boolean> {
+async function resolveAdminStatus(
+  fbUser: FirebaseUser
+): Promise<{ isAdmin: boolean; adminAccount?: AdminAccount }> {
   try {
-    const adminSnap = await getDoc(doc(db, 'admins', fbUser.uid));
-    if (adminSnap.exists()) return true;
+    const adminRef = doc(db, 'admins', fbUser.uid);
+    const adminSnap = await getDoc(adminRef);
+    if (adminSnap.exists()) {
+      const data = adminSnap.data() as Partial<AdminAccount>;
+      const account: AdminAccount = {
+        uid: data.uid || fbUser.uid,
+        email: data.email || fbUser.email?.toLowerCase() || '',
+        name: data.name || fbUser.displayName || 'Administrador PsiConnect',
+        role: 'admin',
+        grantedAt: data.grantedAt || new Date().toISOString(),
+        grantedBy: data.grantedBy,
+        lastAccessAt: new Date().toISOString(),
+      };
+      return { isAdmin: true, adminAccount: account };
+    }
 
     if (
       fbUser.emailVerified &&
       fbUser.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()
     ) {
-      await setDoc(doc(db, 'admins', fbUser.uid), {
+      const now = new Date().toISOString();
+      const account: AdminAccount = {
         uid: fbUser.uid,
         email: fbUser.email.toLowerCase(),
-        grantedAt: new Date().toISOString(),
+        name: fbUser.displayName || 'Administrador PsiConnect',
+        role: 'admin',
+        grantedAt: now,
+      };
+      await setDoc(adminRef, {
+        uid: account.uid,
+        email: account.email,
+        name: account.name,
+        role: 'admin',
+        grantedAt: account.grantedAt,
       });
-      return true;
+      return { isAdmin: true, adminAccount: account };
     }
   } catch {
     // non-admin user
   }
-  return false;
+  return { isAdmin: false };
+}
+
+function buildIsolatedAdminUser(fbUser: FirebaseUser, adminAccount?: AdminAccount): User {
+  return {
+    id: fbUser.uid,
+    name: adminAccount?.name || fbUser.displayName || 'Administrador PsiConnect',
+    email: fbUser.email || adminAccount?.email || '',
+    role: 'admin',
+    isAdmin: true,
+    emailVerified: fbUser.emailVerified,
+    verificationStatus: 'none',
+    avatar: fbUser.photoURL || undefined,
+    joinedAt: adminAccount?.grantedAt || new Date().toISOString(),
+  };
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(() => storage.getCurrentUser());
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
-  const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [isAdmin, setIsAdmin] = useState<boolean>(() => {
+    const cached = storage.getCurrentUser();
+    return Boolean(cached?.isAdmin || cached?.role === 'admin');
+  });
+  const [authReady, setAuthReady] = useState<boolean>(false);
   const pendingGoogleRoleRef = React.useRef<UserRole | null>(null);
+  const authActionInFlightRef = React.useRef<boolean>(false);
 
   const syncAllServicesForUser = (resolvedUser: User, adminFlag: boolean) => {
-    storage.startAuthSync(resolvedUser.id, resolvedUser.role, adminFlag);
-    clinicalFormStorage.startAuthSync(resolvedUser.id, resolvedUser.role, adminFlag);
-    psychologicalRecordStorage.startAuthSync(resolvedUser.id, resolvedUser.role, adminFlag);
-    moodTrackerStorage.startAuthSync(resolvedUser.id);
+    if (adminFlag || resolvedUser.role === 'admin') {
+      // Admin operates in an isolated administrative environment:
+      // NEVER sync patient mood check-ins, matching profiles, or clinical care records.
+      moodTrackerStorage.stopAuthSync();
+      clinicalFormStorage.stopAuthSync();
+      psychologicalRecordStorage.stopAuthSync();
+      storage.startAuthSync(resolvedUser.id, 'admin', true);
+      return;
+    }
+
+    storage.startAuthSync(resolvedUser.id, resolvedUser.role, false);
+    clinicalFormStorage.startAuthSync(resolvedUser.id, resolvedUser.role, false);
+    psychologicalRecordStorage.startAuthSync(resolvedUser.id, resolvedUser.role, false);
+    if (!isProfessionalRole(resolvedUser.role)) {
+      moodTrackerStorage.startAuthSync(resolvedUser.id);
+    } else {
+      moodTrackerStorage.stopAuthSync();
+    }
   };
 
   const stopAllServices = () => {
@@ -123,17 +199,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         stopAllServices();
         storage.setCurrentUser(null);
         setUser(null);
+        setAuthReady(true);
         return;
       }
 
-      const adminFlag = await resolveAdminStatus(fbUser);
+      if (authActionInFlightRef.current) {
+        setAuthReady(true);
+        return;
+      }
+
+      const { isAdmin: adminFlag, adminAccount } = await resolveAdminStatus(fbUser);
       setIsAdmin(adminFlag);
+
+      if (adminFlag) {
+        const adminUser = buildIsolatedAdminUser(fbUser, adminAccount);
+        // Ensure admin never lingers in /users or /matchingProfiles as patient/professional
+        void adminService.cleanupLegacyAdminProductionDocs(fbUser.uid);
+        storage.setCurrentUser(adminUser);
+        setUser(adminUser);
+        syncAllServicesForUser(adminUser, true);
+        setAuthReady(true);
+        return;
+      }
 
       let resolvedUser = await storage.fetchUserByIdFromFirestore(fbUser.uid);
 
       if (!resolvedUser) {
         const requested = pendingGoogleRoleRef.current || 'patient';
-        const isProfReq = requested !== 'patient';
+        const isProfReq = requested !== 'patient' && requested !== 'admin';
         const mappedProfType: ProfessionalType =
           requested === 'pastor' || requested === 'therapist' || requested === 'psychoanalyst'
             ? requested
@@ -146,7 +239,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           name: fbUser.displayName || 'Usuário PsiConnect',
           email: fbUser.email || '',
           role: 'patient',
-          isAdmin: adminFlag,
+          isAdmin: false,
           emailVerified: fbUser.emailVerified,
           verificationStatus: isProfReq ? 'pending' : 'none',
           ...(isProfReq
@@ -164,13 +257,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         resolvedUser = {
           ...resolvedUser,
           emailVerified: fbUser.emailVerified,
-          isAdmin: adminFlag || resolvedUser.isAdmin,
+          isAdmin: false,
         };
       }
 
       storage.setCurrentUser(resolvedUser);
       setUser(resolvedUser);
-      syncAllServicesForUser(resolvedUser, adminFlag);
+      syncAllServicesForUser(resolvedUser, false);
+      setAuthReady(true);
     });
 
     const unsubscribeStorage = storage.subscribe(() => {
@@ -178,12 +272,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!currentFb) return;
       const latest = storage.getUsers().find(u => u.id === currentFb.uid);
       if (latest) {
+        let roleChanged = false;
+        let nextMerged: User | null = null;
         setUser(prev => {
-          if (!prev || prev.id !== latest.id) return prev;
+          if (!prev || prev.id !== latest.id || prev.role === 'admin' || prev.isAdmin) return prev;
           const merged = { ...latest, emailVerified: currentFb.emailVerified };
+          if (prev.role !== merged.role) {
+            roleChanged = true;
+            nextMerged = merged;
+          }
           storage.setCurrentUser(merged);
           return merged;
         });
+        if (roleChanged && nextMerged) {
+          syncAllServicesForUser(nextMerged, false);
+        }
       }
     });
 
@@ -197,15 +300,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     preferredRole: UserRole = 'patient'
   ): Promise<{ success: boolean; error?: string; user?: User }> => {
     pendingGoogleRoleRef.current = preferredRole;
+    authActionInFlightRef.current = true;
     try {
       const res = await signInWithPopup(auth, googleProvider);
       const fbUser = res.user;
-      const adminFlag = await resolveAdminStatus(fbUser);
+      const { isAdmin: adminFlag, adminAccount } = await resolveAdminStatus(fbUser);
       setIsAdmin(adminFlag);
+
+      if (adminFlag) {
+        const adminUser = buildIsolatedAdminUser(fbUser, adminAccount);
+        void adminService.cleanupLegacyAdminProductionDocs(fbUser.uid);
+        storage.setCurrentUser(adminUser);
+        setUser(adminUser);
+        syncAllServicesForUser(adminUser, true);
+        setAuthReady(true);
+        return { success: true, user: adminUser };
+      }
 
       let resolvedUser = await storage.fetchUserByIdFromFirestore(fbUser.uid);
       if (!resolvedUser) {
-        const isProfReq = preferredRole !== 'patient';
+        const isProfReq = preferredRole !== 'patient' && preferredRole !== 'admin';
         const mappedProfType: ProfessionalType =
           preferredRole === 'pastor' || preferredRole === 'therapist' || preferredRole === 'psychoanalyst'
             ? preferredRole
@@ -216,7 +330,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           name: fbUser.displayName || 'Usuário PsiConnect',
           email: fbUser.email || '',
           role: 'patient',
-          isAdmin: adminFlag,
+          isAdmin: false,
           emailVerified: fbUser.emailVerified,
           verificationStatus: isProfReq ? 'pending' : 'none',
           ...(isProfReq
@@ -231,21 +345,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
         await storage.saveUserToFirestore(resolvedUser);
       } else {
+        const isProfReq = preferredRole !== 'patient' && preferredRole !== 'admin';
+        const mappedProfType: ProfessionalType =
+          preferredRole === 'pastor' || preferredRole === 'therapist' || preferredRole === 'psychoanalyst'
+            ? preferredRole
+            : 'psychologist';
+
+        const shouldQueueProfReq =
+          isProfReq &&
+          resolvedUser.role === 'patient' &&
+          (!resolvedUser.verificationStatus ||
+            resolvedUser.verificationStatus === 'none' ||
+            resolvedUser.verificationStatus === 'rejected');
+
         resolvedUser = {
           ...resolvedUser,
           emailVerified: fbUser.emailVerified,
-          isAdmin: adminFlag || resolvedUser.isAdmin,
+          isAdmin: false,
+          ...(shouldQueueProfReq
+            ? {
+                verificationStatus: 'pending' as const,
+                requestedRole: mappedProfType,
+                professionalType: mappedProfType,
+                careCategory: mappedProfType === 'pastor' ? ('biblical' as const) : ('therapy' as const),
+              }
+            : {}),
         };
+        if (shouldQueueProfReq || resolvedUser.emailVerified !== fbUser.emailVerified) {
+          await storage.saveUserToFirestore(resolvedUser);
+        }
       }
 
       storage.setCurrentUser(resolvedUser);
       setUser(resolvedUser);
-      syncAllServicesForUser(resolvedUser, adminFlag);
+      syncAllServicesForUser(resolvedUser, false);
+      setAuthReady(true);
       return { success: true, user: resolvedUser };
     } catch (err) {
       return { success: false, error: translateFirebaseAuthError(err) };
     } finally {
       pendingGoogleRoleRef.current = null;
+      authActionInFlightRef.current = false;
     }
   };
 
@@ -253,11 +393,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     email: string,
     password: string
   ): Promise<{ success: boolean; error?: string; user?: User }> => {
+    authActionInFlightRef.current = true;
     try {
       const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
       const fbUser = cred.user;
-      const adminFlag = await resolveAdminStatus(fbUser);
+      const { isAdmin: adminFlag, adminAccount } = await resolveAdminStatus(fbUser);
       setIsAdmin(adminFlag);
+
+      if (adminFlag) {
+        const adminUser = buildIsolatedAdminUser(fbUser, adminAccount);
+        void adminService.cleanupLegacyAdminProductionDocs(fbUser.uid);
+        storage.setCurrentUser(adminUser);
+        setUser(adminUser);
+        syncAllServicesForUser(adminUser, true);
+        setAuthReady(true);
+        return { success: true, user: adminUser };
+      }
 
       let resolvedUser = await storage.fetchUserByIdFromFirestore(fbUser.uid);
       if (!resolvedUser) {
@@ -266,7 +417,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           name: fbUser.displayName || fbUser.email?.split('@')[0] || 'Usuário PsiConnect',
           email: fbUser.email || email.trim(),
           role: 'patient',
-          isAdmin: adminFlag,
+          isAdmin: false,
           emailVerified: fbUser.emailVerified,
           verificationStatus: 'none',
           joinedAt: new Date().toISOString(),
@@ -276,22 +427,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         resolvedUser = {
           ...resolvedUser,
           emailVerified: fbUser.emailVerified,
-          isAdmin: adminFlag || resolvedUser.isAdmin,
+          isAdmin: false,
         };
       }
 
       storage.setCurrentUser(resolvedUser);
       setUser(resolvedUser);
-      syncAllServicesForUser(resolvedUser, adminFlag);
+      syncAllServicesForUser(resolvedUser, false);
+      setAuthReady(true);
       return { success: true, user: resolvedUser };
     } catch (err) {
       return { success: false, error: translateFirebaseAuthError(err) };
+    } finally {
+      authActionInFlightRef.current = false;
     }
   };
 
   const register = async (
     data: RegisterInput
   ): Promise<{ success: boolean; error?: string; user?: User }> => {
+    const normalizedEmail = data.email.trim().toLowerCase();
+    if (normalizedEmail === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) {
+      return {
+        success: false,
+        error: 'Este endereço é reservado exclusivamente para a administração da plataforma.',
+      };
+    }
+
+    authActionInFlightRef.current = true;
     try {
       const { password, role: desiredRole, ...rest } = data;
       const cred = await createUserWithEmailAndPassword(auth, data.email.trim(), password);
@@ -316,7 +479,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const createdUser: User = {
         ...rest,
         id: fbUser.uid,
-        email: fbUser.email || data.email.trim().toLowerCase(),
+        email: fbUser.email || normalizedEmail,
         role: 'patient',
         emailVerified: fbUser.emailVerified,
         verificationStatus: requestedProf ? 'pending' : 'none',
@@ -334,9 +497,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       storage.setCurrentUser(createdUser);
       setUser(createdUser);
       syncAllServicesForUser(createdUser, false);
+      setAuthReady(true);
       return { success: true, user: createdUser };
     } catch (err) {
       return { success: false, error: translateFirebaseAuthError(err) };
+    } finally {
+      authActionInFlightRef.current = false;
     }
   };
 
@@ -371,12 +537,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const verified = auth.currentUser.emailVerified;
       setFirebaseUser({ ...auth.currentUser } as FirebaseUser);
       if (user) {
+        if (verified) {
+          const { isAdmin: adminFlag, adminAccount } = await resolveAdminStatus(auth.currentUser);
+          setIsAdmin(adminFlag);
+          if (adminFlag) {
+            const adminUser = buildIsolatedAdminUser(auth.currentUser, adminAccount);
+            void adminService.cleanupLegacyAdminProductionDocs(auth.currentUser.uid);
+            storage.setCurrentUser(adminUser);
+            setUser(adminUser);
+            syncAllServicesForUser(adminUser, true);
+            return verified;
+          }
+        }
         const updated: User = { ...user, emailVerified: verified };
         setUser(updated);
         storage.setCurrentUser(updated);
-        if (verified) {
-          const adminFlag = await resolveAdminStatus(auth.currentUser);
-          setIsAdmin(adminFlag);
+        if (verified && !user.emailVerified && user.role !== 'admin') {
+          storage.updateUser(updated);
         }
       }
       return verified;
@@ -399,7 +576,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const updateProfile = (updatedData: Partial<User>) => {
-    if (!user) return;
+    if (!user || user.role === 'admin' || isAdmin) return;
     // Strip privilege escalation fields from self-service profile updates
     const safeUpdate = { ...updatedData };
     delete safeUpdate.role;
@@ -413,12 +590,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(updated);
   };
 
+  const requestProfessionalVerification = async (payload: {
+    professionalType: ProfessionalType;
+    registrationNumber?: string;
+    ministryOrChurch?: string;
+  }): Promise<{ success: boolean; error?: string }> => {
+    if (!user) {
+      return { success: false, error: 'Faça login para enviar uma solicitação profissional.' };
+    }
+    if (user.role === 'admin' || isAdmin) {
+      return {
+        success: false,
+        error: 'Contas administrativas são exclusivas de gestão e não podem atuar como profissional.',
+      };
+    }
+    if (isProfessionalRole(user.role)) {
+      return { success: true };
+    }
+    const { professionalType, registrationNumber, ministryOrChurch } = payload;
+    if (professionalType === 'psychologist' && !registrationNumber?.trim()) {
+      return { success: false, error: 'Informe seu registro CRP para atuação como psicólogo(a).' };
+    }
+    try {
+      const updated: User = {
+        ...user,
+        requestedRole: professionalType,
+        professionalType,
+        careCategory: professionalType === 'pastor' ? 'biblical' : 'therapy',
+        verificationStatus: 'pending',
+        crp: professionalType === 'psychologist' ? registrationNumber?.trim() : user.crp,
+        registrationNumber: registrationNumber?.trim() || user.registrationNumber,
+        ministryOrChurch:
+          professionalType === 'pastor'
+            ? ministryOrChurch?.trim() || user.ministryOrChurch
+            : user.ministryOrChurch,
+      };
+      await storage.saveUserToFirestore(updated);
+      storage.setCurrentUser(updated);
+      setUser(updated);
+      return { success: true };
+    } catch (err) {
+      return {
+        success: false,
+        error: err instanceof Error ? err.message : 'Não foi possível enviar a solicitação.',
+      };
+    }
+  };
+
   return (
     <AuthContext.Provider
       value={{
         user,
         role: user ? user.role : null,
         isAdmin,
+        authReady,
         emailVerified: Boolean(firebaseUser?.emailVerified ?? user?.emailVerified),
         firebaseUser,
         isAuthenticated: !!user,
@@ -430,6 +655,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signInWithGoogle,
         logout,
         updateProfile,
+        requestProfessionalVerification,
       }}
     >
       {children}

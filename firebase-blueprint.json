@@ -2,12 +2,16 @@
   "entities": {
     "AdminGrant": {
       "title": "AdminGrant",
-      "description": "Explicit administrator membership document granting verification authority",
+      "description": "Explicit isolated administrator membership document (admins are never stored as patients or professionals)",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
         "email": { "type": "string", "format": "email", "maxLength": 150 },
-        "grantedAt": { "type": "string", "format": "date-time" }
+        "name": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "grantedAt": { "type": "string", "format": "date-time" },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "lastAccessAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "grantedAt"]
     },
@@ -201,13 +205,14 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "appointmentId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "participantIds": { "type": "array", "description": "Patient and professional UIDs participating in the appointment" },
         "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "senderRole": { "type": "string", "enum": ["patient", "psychologist", "therapist", "psychoanalyst", "pastor", "professional"] },
         "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
         "timestamp": { "type": "string", "maxLength": 50 }
       },
-      "required": ["id", "appointmentId", "senderId", "senderName", "senderRole", "text", "timestamp"]
+      "required": ["id", "appointmentId", "participantIds", "senderId", "senderName", "senderRole", "text", "timestamp"]
     },
     "CallSession": {
       "title": "CallSession",
@@ -439,11 +444,65 @@
         "subject": { "type": "string", "maxLength": 120 },
         "message": { "type": "string", "minLength": 1, "maxLength": 3000 },
         "protocol": { "type": "string", "maxLength": 30 },
-        "status": { "type": "string", "enum": ["pending", "reviewed", "resolved"] },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "reviewed", "resolved"] },
         "createdAt": { "type": "string" },
-        "firestoreTimestamp": { "type": "string" }
+        "firestoreTimestamp": { "type": "string" },
+        "reviewedAt": { "type": "string" },
+        "reviewedBy": { "type": "string", "maxLength": 150 },
+        "adminNotes": { "type": "string", "maxLength": 2000 }
       },
       "required": ["id", "name", "email", "subject", "message", "protocol", "status", "createdAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Global platform configuration managed exclusively by isolated /admin accounts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 60 },
+        "platformName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "supportEmail": { "type": "string", "format": "email", "maxLength": 150 },
+        "allowPatientRegistration": { "type": "boolean" },
+        "allowProfessionalRegistration": { "type": "boolean" },
+        "requireManualProfessionalApproval": { "type": "boolean" },
+        "socialCareEnabled": { "type": "boolean" },
+        "maxSessionHourlyRate": { "type": "number" },
+        "defaultSessionDuration": { "type": "number" },
+        "maintenanceBannerEnabled": { "type": "boolean" },
+        "maintenanceBannerMessage": { "type": "string", "maxLength": 500 },
+        "updatedAt": { "type": "string" },
+        "updatedBy": { "type": "string", "maxLength": 150 }
+      },
+      "required": ["id", "platformName", "supportEmail", "allowPatientRegistration", "allowProfessionalRegistration", "requireManualProfessionalApproval", "socialCareEnabled", "maxSessionHourlyRate", "defaultSessionDuration", "maintenanceBannerEnabled", "maintenanceBannerMessage", "updatedAt", "updatedBy"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable platform administration action log generated in /admin",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "adminUid": { "type": "string", "maxLength": 128 },
+        "adminEmail": { "type": "string", "format": "email", "maxLength": 150 },
+        "action": {
+          "type": "string",
+          "enum": [
+            "approve_professional",
+            "reject_professional",
+            "revoke_professional",
+            "update_platform_config",
+            "update_contact_inquiry",
+            "delete_contact_inquiry",
+            "delete_clinic_unit",
+            "delete_testimonial",
+            "grant_admin",
+            "revoke_admin"
+          ]
+        },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "targetLabel": { "type": "string", "maxLength": 200 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "adminUid", "adminEmail", "action", "details", "createdAt"]
     }
   },
   "firestore": {
@@ -526,6 +585,14 @@
     "/contactInquiries/{inquiryId}": {
       "schema": "ContactInquiry",
       "description": "Contact inquiries submitted via Fale Conosco"
+    },
+    "/platformConfig/{configId}": {
+      "schema": "PlatformConfig",
+      "description": "Global platform configuration settings managed in /admin"
+    },
+    "/adminAuditLogs/{logId}": {
+      "schema": "AdminAuditLog",
+      "description": "Immutable administrative audit logs"
     }
   }
 }

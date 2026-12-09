@@ -38,9 +38,13 @@ export interface ContactFormErrors {
 
 export interface ContactInquiry extends ContactFormData {
   id: string;
+  firestoreDocId?: string;
   protocol: string;
-  status: 'pending' | 'in_progress' | 'resolved';
+  status: 'pending' | 'in_progress' | 'reviewed' | 'resolved';
   createdAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+  adminNotes?: string;
 }
 
 export interface ContactSubmissionResult {

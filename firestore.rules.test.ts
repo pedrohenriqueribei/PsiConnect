@@ -149,7 +149,7 @@ describe('PsiConnect Firestore Rules Static Security & Dirty Dozen Verification'
     expect(rulesContent).toContain('match /matchingProfiles/{patientId}');
   });
 
-  it('covers all 20 application collections + test connection probe', () => {
+  it('covers all 22 application collections + test connection probe', () => {
     const expectedCollections = [
       '/test/connection',
       '/admins/{adminUid}',
@@ -172,6 +172,8 @@ describe('PsiConnect Firestore Rules Static Security & Dirty Dozen Verification'
       '/moodEntries/{entryId}',
       '/testimonials/{testimonialId}',
       '/contactInquiries/{inquiryId}',
+      '/platformConfig/{configId}',
+      '/adminAuditLogs/{logId}',
     ];
     for (const col of expectedCollections) {
       expect(rulesContent).toContain(`match ${col}`);
@@ -198,6 +200,20 @@ describe('PsiConnect Firestore Rules Static Security & Dirty Dozen Verification'
     for (const tc of DIRTY_DOZEN_TESTS) {
       expect(tc.expectedOutcome).toBe('PERMISSION_DENIED');
     }
+  });
+
+  it('keeps /users roles strictly non-admin and locks platformConfig & adminAuditLogs to admins', () => {
+    expect(rulesContent).toContain("r in ['patient', 'psychologist', 'therapist', 'psychoanalyst', 'pastor', 'professional']");
+    expect(rulesContent).toContain("match /platformConfig/{configId}");
+    expect(rulesContent).toContain("match /adminAuditLogs/{logId}");
+    expect(rulesContent).toContain("request.resource.data.adminUid == request.auth.uid");
+    expect(rulesContent).toMatch(/match \/admins\/\{adminUid\}[\s\S]*?allow list: if isBootstrapAdmin\(\);/);
+  });
+
+  it('forbids blanket list: if isSignedIn() and enforces participant/pro checks across messages, ICE candidates, and matchingProfiles', () => {
+    expect(rulesContent).not.toMatch(/allow\s+(?:get|list|read)\s*:\s*if\s+isSignedIn\(\)\s*;/);
+    expect(rulesContent).toContain('request.auth.uid in resource.data.participantIds');
+    expect(rulesContent).toContain('!(resource.data.status in [\'completed\', \'cancelled\'])');
   });
 });
 

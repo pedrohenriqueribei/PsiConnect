@@ -1,4 +1,5 @@
 export type UserRole =
+  | 'admin'
   | 'patient'
   | 'psychologist'
   | 'therapist'
@@ -129,6 +130,10 @@ export const isProfessionalRole = (role?: string | null): boolean => {
     role === 'pastor' ||
     role === 'professional'
   );
+};
+
+export const isAdminRole = (role?: string | null): boolean => {
+  return role === 'admin';
 };
 
 export const isProfessionalAcceptingPatients = (user?: User | null): boolean => {
@@ -390,7 +395,7 @@ export interface User {
   isAdmin?: boolean;
   emailVerified?: boolean;
   verificationStatus?: VerificationStatus;
-  requestedRole?: Exclude<UserRole, 'patient'>;
+  requestedRole?: Exclude<UserRole, 'patient' | 'admin'>;
   verifiedAt?: string;
   verifiedBy?: string;
   verificationRejectionReason?: string;
@@ -431,7 +436,7 @@ export interface User {
 export interface PublicProfessional {
   id: string;
   name: string;
-  role: Exclude<UserRole, 'patient'>;
+  role: Exclude<UserRole, 'patient' | 'admin'>;
   professionalType: ProfessionalType;
   careCategory: CareCategory;
   crp?: string;
@@ -557,6 +562,7 @@ export interface MedicalRecord {
 export interface ChatMessage {
   id: string;
   appointmentId: string;
+  participantIds?: string[];
   senderId: string;
   senderName: string;
   senderRole: UserRole;
@@ -567,3 +573,4 @@ export interface ChatMessage {
 export * from './psychologicalRecord';
 export * from './clinicalForm';
 export * from './clinicUnit';
+export * from './admin';

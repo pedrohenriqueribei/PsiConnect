@@ -13,6 +13,7 @@ import {
   MatchingProfile,
   PatientInvite,
   ClinicCheckin,
+  ADMIN_BOOTSTRAP_EMAIL,
   isProfessionalRole,
 } from '../types';
 import { db, auth, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
@@ -24,6 +25,7 @@ import {
   getDocs,
   deleteDoc,
   updateDoc,
+  deleteField,
   onSnapshot,
   query,
   where,
@@ -61,13 +63,20 @@ function sanitizeUserForSession(user: User): User {
   return copy;
 }
 
+function isExcludedAdminAccount(user: Partial<User>): boolean {
+  if (!user) return false;
+  if (user.role === 'admin' || user.isAdmin === true) return true;
+  if (user.email && user.email.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL.toLowerCase()) return true;
+  return false;
+}
+
 function buildPublicProfessionalPayload(user: User): PublicProfessional | null {
-  if (!isProfessionalRole(user.role)) return null;
+  if (!isProfessionalRole(user.role) || isExcludedAdminAccount(user)) return null;
   const profType: ProfessionalType = (user.professionalType ||
     (user.role === 'pastor' || user.role === 'therapist' || user.role === 'psychoanalyst'
       ? user.role
       : 'psychologist')) as ProfessionalType;
-  const publicRole = (user.role === 'patient' ? profType : user.role) as Exclude<UserRole, 'patient'>;
+  const publicRole = (user.role === 'patient' ? profType : user.role) as Exclude<UserRole, 'patient' | 'admin'>;
 
   return stripUndefinedDeep({
     id: user.id,
@@ -163,6 +172,8 @@ class StorageService {
   private publicUnsubs: Unsubscribe[] = [];
   private authUnsubs: Unsubscribe[] = [];
   private activeAuthUid: string | null = null;
+  private activeAuthRole: UserRole | null = null;
+  private activeAuthAdmin = false;
   private usersLoaded = false;
 
   constructor() {
@@ -242,22 +253,35 @@ class StorageService {
    * Starts strictly scoped Firestore listeners for the authenticated user.
    */
   public startAuthSync(uid: string, role: UserRole, isAdmin = false): void {
-    if (this.activeAuthUid === uid && this.authUnsubs.length > 0) {
+    if (
+      this.activeAuthUid === uid &&
+      this.activeAuthRole === role &&
+      this.activeAuthAdmin === isAdmin &&
+      this.authUnsubs.length > 0
+    ) {
       return;
     }
     this.stopAuthSync();
     this.activeAuthUid = uid;
+    this.activeAuthRole = role;
+    this.activeAuthAdmin = isAdmin;
 
     const isProf = isProfessionalRole(role);
+    const isAdminAccount = isAdmin || role === 'admin';
 
-    // 1. User's own document (or all users only for verified admin)
-    if (isAdmin) {
+    // 1. User's own document (or production users list strictly for verified admin, excluding admin accounts)
+    if (isAdminAccount) {
       this.authUnsubs.push(
         onSnapshot(
           collection(db, 'users'),
           snapshot => {
             const list: User[] = [];
-            snapshot.forEach(d => list.push(sanitizeUserForSession(d.data() as User)));
+            snapshot.forEach(d => {
+              const sanitized = sanitizeUserForSession(d.data() as User);
+              if (!isExcludedAdminAccount(sanitized)) {
+                list.push(sanitized);
+              }
+            });
             this.usersCache = list;
             this.usersLoaded = true;
             this.notifyListeners();
@@ -282,8 +306,8 @@ class StorageService {
       );
     }
 
-    // 2. Scoped Appointments
-    const aptQuery = isAdmin
+    // 2. Scoped Appointments (admin receives operational platform overview; patient/prof receive own)
+    const aptQuery = isAdminAccount
       ? collection(db, 'appointments')
       : isProf
       ? query(collection(db, 'appointments'), where('psychologistId', '==', uid))
@@ -302,11 +326,14 @@ class StorageService {
       )
     );
 
-    // 3. Medical Records (only for professionals / admin — CFP confidentiality)
-    if (isProf || isAdmin) {
-      const recQuery = isAdmin
-        ? collection(db, 'medicalRecords')
-        : query(collection(db, 'medicalRecords'), where('psychologistId', '==', uid));
+    // Admin is isolated from patient care, mood check-ins, and confidential clinical notes
+    if (isAdminAccount) {
+      return;
+    }
+
+    // 3. Medical Records (only for professionals — CFP confidentiality)
+    if (isProf) {
+      const recQuery = query(collection(db, 'medicalRecords'), where('psychologistId', '==', uid));
 
       this.authUnsubs.push(
         onSnapshot(
@@ -335,10 +362,8 @@ class StorageService {
         )
       );
 
-      // Professional's clinic check-ins (scoped to units owned by this professional unless admin)
-      const checkinQuery = isAdmin
-        ? collection(db, 'clinicCheckins')
-        : query(collection(db, 'clinicCheckins'), where('unitOwnerId', '==', uid));
+      // Professional's clinic check-ins (scoped to units owned by this professional)
+      const checkinQuery = query(collection(db, 'clinicCheckins'), where('unitOwnerId', '==', uid));
       this.authUnsubs.push(
         onSnapshot(
           checkinQuery,
@@ -369,9 +394,7 @@ class StorageService {
     }
 
     // 4. Scoped Patient Invites
-    const inviteQuery = isAdmin
-      ? collection(db, 'patientInvites')
-      : isProf
+    const inviteQuery = isProf
       ? query(collection(db, 'patientInvites'), where('professionalId', '==', uid))
       : query(collection(db, 'patientInvites'), where('patientId', '==', uid));
 
@@ -399,6 +422,8 @@ class StorageService {
     });
     this.authUnsubs = [];
     this.activeAuthUid = null;
+    this.activeAuthRole = null;
+    this.activeAuthAdmin = false;
     this.usersCache = [];
     this.matchingProfilesCache = [];
     this.appointmentsCache = [];
@@ -557,38 +582,75 @@ class StorageService {
   }
 
   /**
-   * Admin-only: fetches pending professional verification requests.
+   * Admin-only: fetches pending professional verification requests (excludes admin accounts).
    */
   async fetchPendingProfessionalsForAdmin(): Promise<User[]> {
     try {
       const q = query(collection(db, 'users'), where('verificationStatus', '==', 'pending'));
       const snap = await getDocs(q);
-      return snap.docs.map(d => sanitizeUserForSession(d.data() as User));
+      return snap.docs
+        .map(d => sanitizeUserForSession(d.data() as User))
+        .filter(u => !isExcludedAdminAccount(u));
     } catch (error) {
       handleFirestoreError(error, OperationType.LIST, 'users');
     }
   }
 
   /**
+   * Admin-only: fetches all registered production user accounts (strictly excludes admin accounts).
+   */
+  async fetchAllUsersForAdmin(): Promise<User[]> {
+    try {
+      const snap = await getDocs(collection(db, 'users'));
+      const list = snap.docs
+        .map(d => sanitizeUserForSession(d.data() as User))
+        .filter(u => !isExcludedAdminAccount(u));
+      this.usersCache = list;
+      this.usersLoaded = true;
+      this.notifyListeners();
+      return list;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'users');
+    }
+  }
+
+  getPendingVerificationsCount(): number {
+    return this.usersCache.filter(u => !isExcludedAdminAccount(u) && u.verificationStatus === 'pending').length;
+  }
+
+  /**
    * Admin-only: approves a pending professional account and publishes public catalog card.
    */
-  async approveProfessionalVerification(targetUser: User, adminUid: string): Promise<User> {
-    const promotedRole = targetUser.requestedRole || targetUser.professionalType || 'psychologist';
+  async approveProfessionalVerification(
+    targetUser: User,
+    adminUid: string,
+    overrideRole?: ProfessionalType
+  ): Promise<User> {
+    const rawCandidate = overrideRole || targetUser.requestedRole || targetUser.professionalType || 'psychologist';
+    const promotedRole: ProfessionalType =
+      rawCandidate === 'pastor' ||
+      rawCandidate === 'therapist' ||
+      rawCandidate === 'psychoanalyst' ||
+      rawCandidate === 'psychologist'
+        ? rawCandidate
+        : 'psychologist';
     const now = new Date().toISOString();
     const updated: User = sanitizeUserForSession({
       ...targetUser,
       role: promotedRole,
-      professionalType: (targetUser.professionalType ||
-        (promotedRole === 'pastor' || promotedRole === 'therapist' || promotedRole === 'psychoanalyst'
-          ? promotedRole
-          : 'psychologist')) as ProfessionalType,
+      requestedRole: promotedRole,
+      professionalType: promotedRole,
       careCategory: promotedRole === 'pastor' ? 'biblical' : 'therapy',
       verificationStatus: 'approved',
       verifiedAt: now,
       verifiedBy: adminUid,
       verificationRejectionReason: undefined,
     });
-    await setDoc(doc(db, 'users', updated.id), stripUndefinedDeep(updated), { merge: true });
+    const firestorePayload = {
+      ...stripUndefinedDeep(updated),
+      verificationRejectionReason: deleteField(),
+    };
+    await setDoc(doc(db, 'users', updated.id), firestorePayload, { merge: true });
     const pub = buildPublicProfessionalPayload(updated);
     if (pub) {
       await setDoc(doc(db, 'publicProfessionals', updated.id), pub, { merge: true });
@@ -858,7 +920,16 @@ class StorageService {
 
     try {
       await runTransaction(db, async tx => {
-        const lockSnap = await tx.get(lockRef);
+        let lockSnap;
+        try {
+          lockSnap = await tx.get(lockRef);
+        } catch (lockErr: unknown) {
+          const code = (lockErr as { code?: string })?.code;
+          if (code === 'permission-denied') {
+            throw new Error('Este horário acabou de ser reservado por outro paciente. Escolha outro horário.');
+          }
+          throw lockErr;
+        }
         if (lockSnap.exists()) {
           const lockData = lockSnap.data() as { status?: string };
           if (lockData.status && lockData.status !== 'cancelled') {
@@ -988,13 +1059,23 @@ class StorageService {
 
   subscribeChat(appointmentId: string, onUpdate: (messages: ChatMessage[]) => void): Unsubscribe {
     const path = 'messages';
+    const uid = auth.currentUser?.uid;
+    if (!uid) {
+      onUpdate(this.getChatMessages(appointmentId));
+      return () => {};
+    }
     try {
-      const q = query(collection(db, path), where('appointmentId', '==', appointmentId));
+      const q = query(collection(db, path), where('participantIds', 'array-contains', uid));
       return onSnapshot(
         q,
         snapshot => {
           const list: ChatMessage[] = [];
-          snapshot.forEach(d => list.push(d.data() as ChatMessage));
+          snapshot.forEach(d => {
+            const msg = d.data() as ChatMessage;
+            if (msg.appointmentId === appointmentId) {
+              list.push(msg);
+            }
+          });
           list.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
           onUpdate(list);
         },

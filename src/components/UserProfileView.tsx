@@ -56,7 +56,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
-  Search
+  Search,
+  Clock
 } from 'lucide-react';
 import { ClinicUnitModule } from './clinicUnit/ClinicUnitModule';
 import { CameraCaptureModal } from './CameraCaptureModal';
@@ -119,7 +120,19 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   initialTab,
   onViewPublicProfile,
 }) => {
-  const { user, role, updateProfile, firebaseUser } = useAuth();
+  const { user, role, updateProfile, firebaseUser, requestProfessionalVerification } = useAuth();
+  const [profReqType, setProfReqType] = useState<ProfessionalType>(
+    (user?.requestedRole === 'pastor' ||
+    user?.requestedRole === 'therapist' ||
+    user?.requestedRole === 'psychoanalyst' ||
+    user?.requestedRole === 'psychologist'
+      ? user.requestedRole
+      : user?.professionalType) || 'psychologist'
+  );
+  const [profReqReg, setProfReqReg] = useState(user?.crp || user?.registrationNumber || '');
+  const [profReqMinistry, setProfReqMinistry] = useState(user?.ministryOrChurch || '');
+  const [profReqSaving, setProfReqSaving] = useState(false);
+  const [profReqFeedback, setProfReqFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   if (!user) {
     return (
@@ -774,10 +787,16 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
   };
 
   const getUserRoleLabel = () => {
-    if (user.role === 'pastor' || user.professionalType === 'pastor') return 'Pastor / Conselheiro Bíblico';
-    if (user.role === 'therapist' || user.professionalType === 'therapist') return 'Terapeuta';
-    if (user.role === 'psychoanalyst' || user.professionalType === 'psychoanalyst') return 'Psicanalista';
-    if (user.role === 'psychologist' || user.professionalType === 'psychologist') return 'Psicólogo(a) Clínico(a)';
+    if (isProf) {
+      if (user.role === 'pastor' || user.professionalType === 'pastor') return 'Pastor / Conselheiro Bíblico';
+      if (user.role === 'therapist' || user.professionalType === 'therapist') return 'Terapeuta';
+      if (user.role === 'psychoanalyst' || user.professionalType === 'psychoanalyst') return 'Psicanalista';
+      return 'Psicólogo(a) Clínico(a)';
+    }
+    if (user.verificationStatus === 'pending') {
+      const req = (user.requestedRole || user.professionalType || 'psychologist') as ProfessionalType;
+      return `Profissional em Análise · ${PROFESSIONAL_TYPES_CONFIG[req]?.label || 'Especialista'}`;
+    }
     return 'Paciente';
   };
 
@@ -1026,6 +1045,182 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Professional Verification Status & Request Card (for accounts not yet promoted to professional) */}
+      {!isProf && (
+        <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 shadow-xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  user.verificationStatus === 'pending'
+                    ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300'
+                    : user.verificationStatus === 'rejected'
+                    ? 'bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300'
+                    : 'bg-sky-100 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300'
+                }`}
+              >
+                {user.verificationStatus === 'pending' ? (
+                  <Clock className="w-5 h-5" />
+                ) : (
+                  <Shield className="w-5 h-5" />
+                )}
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {user.verificationStatus === 'pending'
+                    ? 'Solicitação de Perfil Profissional em Análise'
+                    : user.verificationStatus === 'rejected'
+                    ? 'Solicitação Profissional Não Aprovada'
+                    : 'Atuar como Profissional na Plataforma'}
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {user.verificationStatus === 'pending'
+                    ? 'A validação de e-mail confirma seu acesso; a ativação do perfil profissional depende da homologação do administrador.'
+                    : user.verificationStatus === 'rejected'
+                    ? user.verificationRejectionReason || 'Revise suas credenciais abaixo e reenvie para análise.'
+                    : 'Caso seja psicólogo(a), terapeuta, psicanalista ou pastor(a), solicite a verificação de credenciais.'}
+                </p>
+              </div>
+            </div>
+
+            {user.verificationStatus === 'pending' && (
+              <span className="self-start sm:self-center px-3 py-1 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-950/70 text-amber-900 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                Aguardando Admin
+              </span>
+            )}
+          </div>
+
+          {user.verificationStatus === 'pending' ? (
+            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-xs text-slate-700 dark:text-slate-300 space-y-1.5">
+              <p>
+                <strong>Categoria solicitada:</strong>{' '}
+                {PROFESSIONAL_TYPES_CONFIG[
+                  ((user.requestedRole || user.professionalType || 'psychologist') as ProfessionalType)
+                ]?.label || 'Profissional'}
+              </p>
+              {(user.crp || user.registrationNumber) && (
+                <p>
+                  <strong>Registro informado:</strong> {user.crp || user.registrationNumber}
+                </p>
+              )}
+              {user.ministryOrChurch && (
+                <p>
+                  <strong>Ministério / Igreja:</strong> {user.ministryOrChurch}
+                </p>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3 pt-1">
+              {profReqFeedback && (
+                <div
+                  className={`p-3 rounded-xl text-xs font-semibold border ${
+                    profReqFeedback.type === 'success'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                      : 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                  }`}
+                >
+                  {profReqFeedback.msg}
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Categoria Profissional
+                  </label>
+                  <select
+                    value={profReqType}
+                    onChange={e => setProfReqType(e.target.value as ProfessionalType)}
+                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  >
+                    <option value="psychologist">Psicólogo(a)</option>
+                    <option value="therapist">Terapeuta</option>
+                    <option value="psychoanalyst">Psicanalista</option>
+                    <option value="pastor">Pastor(a) / Conselheiro(a)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {profReqType === 'psychologist' ? 'CRP (Obrigatório)' : 'Registro / Credencial'}
+                  </label>
+                  <input
+                    type="text"
+                    value={profReqReg}
+                    onChange={e => setProfReqReg(e.target.value)}
+                    placeholder={PROFESSIONAL_TYPES_CONFIG[profReqType].credentialPlaceholder}
+                    className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                  />
+                </div>
+                {profReqType === 'pastor' ? (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Igreja / Ministério
+                    </label>
+                    <input
+                      type="text"
+                      value={profReqMinistry}
+                      onChange={e => setProfReqMinistry(e.target.value)}
+                      placeholder="Ex: Igreja Batista Esperança"
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      disabled={profReqSaving}
+                      onClick={async () => {
+                        setProfReqSaving(true);
+                        setProfReqFeedback(null);
+                        const res = await requestProfessionalVerification({
+                          professionalType: profReqType,
+                          registrationNumber: profReqReg,
+                          ministryOrChurch: profReqMinistry,
+                        });
+                        setProfReqSaving(false);
+                        setProfReqFeedback(
+                          res.success
+                            ? { type: 'success', msg: 'Solicitação enviada para homologação do administrador!' }
+                            : { type: 'error', msg: res.error || 'Erro ao enviar solicitação.' }
+                        );
+                      }}
+                      className="w-full py-2 px-4 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-50 rounded-xl transition-colors cursor-pointer"
+                    >
+                      {profReqSaving ? 'Enviando...' : 'Solicitar Verificação Profissional'}
+                    </button>
+                  </div>
+                )}
+              </div>
+              {profReqType === 'pastor' && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={profReqSaving}
+                    onClick={async () => {
+                      setProfReqSaving(true);
+                      setProfReqFeedback(null);
+                      const res = await requestProfessionalVerification({
+                        professionalType: profReqType,
+                        registrationNumber: profReqReg,
+                        ministryOrChurch: profReqMinistry,
+                      });
+                      setProfReqSaving(false);
+                      setProfReqFeedback(
+                        res.success
+                          ? { type: 'success', msg: 'Solicitação enviada para homologação do administrador!' }
+                          : { type: 'error', msg: res.error || 'Erro ao enviar solicitação.' }
+                      );
+                    }}
+                    className="py-2 px-4 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-50 rounded-xl transition-colors cursor-pointer"
+                  >
+                    {profReqSaving ? 'Enviando...' : 'Solicitar Verificação Profissional'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Avatar Picker Dropdown Card if toggled */}
       {showAvatarPicker && (

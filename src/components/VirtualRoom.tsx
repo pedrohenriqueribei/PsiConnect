@@ -313,6 +313,7 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
 
     const sent = storage.sendChatMessage({
       appointmentId: appointment.id,
+      participantIds: [appointment.patientId, appointment.psychologistId],
       senderId: user.id,
       senderName: user.name,
       senderRole: user.role,

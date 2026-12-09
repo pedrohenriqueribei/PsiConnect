@@ -45,7 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectProfessional,
   onViewPublicProfile,
 }) => {
-  const { user, role, isAdmin, logout, firebaseUser } = useAuth();
+  const { user, role, logout, firebaseUser } = useAuth();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [registerMenuOpen, setRegisterMenuOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -55,6 +55,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   const userDropdownRef = useRef<HTMLDivElement>(null);
 
   const isProf = isProfessionalRole(role);
+  const isPendingProfessional = Boolean(
+    user && !isProf && user.verificationStatus === 'pending'
+  );
 
   const [unreadFormsCount, setUnreadFormsCount] = useState<number>(() =>
     user ? clinicalFormStorage.getUnreadSubmissionsCount(user.id) : 0
@@ -112,6 +115,12 @@ export const Navbar: React.FC<NavbarProps> = ({
       return 'Psicanalista Clínico(a)';
     }
     return user.crp ? `Psicólogo(a) · ${user.crp.split(' ')[0]}` : 'Psicólogo(a)';
+  };
+
+  const getAccountRoleLabel = () => {
+    if (isProf) return getProfessionalDisplayRole();
+    if (isPendingProfessional) return 'Profissional (Em Análise)';
+    return 'Paciente';
   };
 
   return (
@@ -349,8 +358,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <div className="text-xs font-semibold text-slate-800 dark:text-slate-100 leading-tight">
                     {user.name.split(' ')[0]} {user.name.split(' ')[1] || ''}
                   </div>
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
-                    {isProf ? getProfessionalDisplayRole() : 'Paciente'}
+                  <div
+                    className={`text-[10px] font-medium ${
+                      isPendingProfessional
+                        ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                        : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {getAccountRoleLabel()}
                   </div>
                 </div>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" />
@@ -362,8 +377,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">{user.name}</p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{user.email}</p>
                     <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                      <span className="text-[10px] uppercase font-bold tracking-wider text-sky-800 dark:text-sky-400">
-                        {isProf ? getProfessionalDisplayRole() : 'Paciente'}
+                      <span
+                        className={`text-[10px] uppercase font-bold tracking-wider ${
+                          isPendingProfessional
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-sky-800 dark:text-sky-400'
+                        }`}
+                      >
+                        {getAccountRoleLabel()}
                       </span>
                       {firebaseUser && (
                         <span className="px-1.5 py-0.2 text-[9px] font-semibold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 rounded">
@@ -454,28 +475,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                       </button>
                     )}
 
-                    {isAdmin && (
-                      <button
-                        onClick={() => {
-                          setActiveTab('admin');
-                          setDropdownOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between px-3 py-2 text-xs font-semibold rounded-xl transition-all mt-1 ${
-                          activeTab === 'admin'
-                            ? 'bg-amber-600 text-white shadow-xs'
-                            : 'text-amber-800 dark:text-amber-300 bg-amber-50/70 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <div className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
-                            activeTab === 'admin' ? 'bg-white/20 text-white' : 'bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-300'
-                          }`}>
-                            <Shield className="w-3.5 h-3.5" />
-                          </div>
-                          <span>Verificação CRP (Admin)</span>
-                        </div>
-                      </button>
-                    )}
                   </div>
 
                   <button
@@ -655,8 +654,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-bold text-slate-900 dark:text-white truncate">{user.name}</p>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{user.email}</p>
-                    <span className="inline-block mt-0.5 text-[10px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
-                      {isProf ? getProfessionalDisplayRole() : 'Paciente'}
+                    <span
+                      className={`inline-block mt-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                        isPendingProfessional
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-sky-700 dark:text-sky-400'
+                      }`}
+                    >
+                      {getAccountRoleLabel()}
                     </span>
                   </div>
                 </div>
@@ -886,22 +891,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                   Fale Conosco
                 </button>
               </>
-            )}
-            {user && isAdmin && (
-              <button
-                onClick={() => {
-                  setActiveTab('admin');
-                  setMobileMenuOpen(false);
-                }}
-                className={`w-full text-left px-3 py-2.5 min-h-[44px] text-sm rounded-xl font-semibold transition-colors flex items-center gap-2 mt-1 ${
-                  activeTab === 'admin'
-                    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
-                    : 'text-amber-700 dark:text-amber-400 hover:bg-amber-50/70 dark:hover:bg-amber-950/40'
-                }`}
-              >
-                <Shield className="w-4 h-4 shrink-0" />
-                <span>Verificação CRP (Admin)</span>
-              </button>
             )}
           </div>
 

@@ -9,6 +9,8 @@ import {
   CLINICAL_EXPERIENCE_TAGS,
   SUGGESTED_FORMATIONS_BY_TYPE,
   SUGGESTED_SPECIALIZATIONS_BY_TYPE,
+  PlatformConfig,
+  DEFAULT_PLATFORM_CONFIG,
 } from '../types';
 import { maskPhone } from '../utils/maskUtils';
 import { BrandLogo } from './BrandLogo';
@@ -40,6 +42,7 @@ interface AuthModalProps {
   onClose: () => void;
   initialRole?: UserRole;
   initialMode?: 'login' | 'register';
+  platformConfig?: PlatformConfig;
   onAuthSuccess?: (user?: User) => void;
   onPatientRegistered?: () => void;
 }
@@ -49,6 +52,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
   initialRole = 'patient',
   initialMode = 'login',
+  platformConfig = DEFAULT_PLATFORM_CONFIG,
   onAuthSuccess,
   onPatientRegistered,
 }) => {
@@ -268,6 +272,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         setErrorMessage(res.error || 'Erro ao efetuar login.');
       }
     } else {
+      if (accountCategory === 'patient' && !platformConfig.allowPatientRegistration) {
+        setErrorMessage('Novos cadastros de pacientes estão temporariamente pausados pela administração.');
+        setLoading(false);
+        return;
+      }
+      if (accountCategory === 'professional' && !platformConfig.allowProfessionalRegistration) {
+        setErrorMessage('Novos cadastros de profissionais estão temporariamente pausados pela administração.');
+        setLoading(false);
+        return;
+      }
       if (!name.trim()) {
         setErrorMessage('Por favor, informe seu nome completo.');
         setLoading(false);

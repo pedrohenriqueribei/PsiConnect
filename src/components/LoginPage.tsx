@@ -8,6 +8,8 @@ import {
   MAIN_APPROACH_OPTIONS,
   SUGGESTED_FORMATIONS_BY_TYPE,
   SUGGESTED_SPECIALIZATIONS_BY_TYPE,
+  PlatformConfig,
+  DEFAULT_PLATFORM_CONFIG,
 } from '../types';
 import { maskPhone } from '../utils/maskUtils';
 import { formatDateBR } from '../utils/dateUtils';
@@ -45,6 +47,7 @@ interface LoginPageProps {
   redirectContext?: AuthRedirectContext | null;
   initialMode?: 'login' | 'register';
   initialRole?: UserRole;
+  platformConfig?: PlatformConfig;
   onLoginSuccess: (loggedUser: User) => void;
   onCancel: () => void;
   onPatientRegistered?: () => void;
@@ -54,6 +57,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   redirectContext,
   initialMode = 'login',
   initialRole = 'patient',
+  platformConfig = DEFAULT_PLATFORM_CONFIG,
   onLoginSuccess,
   onCancel,
   onPatientRegistered,
@@ -148,6 +152,19 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         setErrorMessage(res.error || 'E-mail ou senha inválidos.');
       }
       return;
+    }
+
+    if (mode === 'register') {
+      if (accountCategory === 'patient' && !platformConfig.allowPatientRegistration) {
+        setErrorMessage('Novos cadastros de pacientes estão temporariamente pausados pela administração.');
+        setLoading(false);
+        return;
+      }
+      if (accountCategory === 'professional' && !platformConfig.allowProfessionalRegistration) {
+        setErrorMessage('Novos cadastros de profissionais estão temporariamente pausados pela administração.');
+        setLoading(false);
+        return;
+      }
     }
 
     if (!name.trim()) {

@@ -26,11 +26,13 @@ service cloud.firestore {
 
     function isBootstrapAdmin() {
       return isSignedIn()
+        && 'email_verified' in request.auth.token
+        && 'email' in request.auth.token
         && request.auth.token.email_verified == true
         && request.auth.token.email.lower() == 'psiconnect.plataforma@gmail.com';
     }
 
-    // Only use isAdmin() in get / write / delete (never inside allow list)
+    // Checks bootstrap admin email or explicit /admins/{uid} membership (request-constant path)
     function isAdmin() {
       return isBootstrapAdmin()
         || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
@@ -85,25 +87,44 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 2. /admins/{adminUid}
+    // 2. /admins/{adminUid} (Isolated Platform Administrator Registry)
     // =========================================================================
+    function isValidAdminGrantSchema(data, adminUid) {
+      let allowedKeys = ['uid', 'email', 'name', 'role', 'grantedAt', 'grantedBy', 'lastAccessAt'];
+      return data.keys().hasAll(['uid', 'email', 'grantedAt'])
+        && data.keys().hasOnly(allowedKeys)
+        && data.uid == adminUid
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.grantedAt is string && data.grantedAt.size() <= 60
+        && isSafeOptionalString(data, 'name', 120)
+        && (!('role' in data) || data.role == 'admin')
+        && isSafeOptionalString(data, 'grantedBy', 128)
+        && isSafeOptionalString(data, 'lastAccessAt', 60);
+    }
+
     match /admins/{adminUid} {
-      allow get: if isOwner(adminUid);
-      allow list: if false;
-      allow create: if isOwner(adminUid)
-        && isBootstrapAdmin()
+      allow get: if isOwner(adminUid) || isBootstrapAdmin();
+      allow list: if isBootstrapAdmin();
+      allow create: if isBootstrapAdmin()
         && isValidId(adminUid)
-        && request.resource.data.keys().hasAll(['uid', 'email', 'grantedAt'])
-        && request.resource.data.keys().hasOnly(['uid', 'email', 'grantedAt'])
-        && request.resource.data.uid == adminUid
-        && request.resource.data.email is string
-        && request.resource.data.email.size() <= 150
-        && request.resource.data.grantedAt is string;
-      allow update, delete: if false;
+        && isValidAdminGrantSchema(request.resource.data, adminUid);
+      allow update: if isValidId(adminUid)
+        && isValidAdminGrantSchema(request.resource.data, adminUid)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.grantedAt == resource.data.grantedAt
+        && (
+          isBootstrapAdmin()
+          || (
+            isOwner(adminUid)
+            && isAdmin()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastAccessAt', 'name'])
+          )
+        );
+      allow delete: if isBootstrapAdmin() && adminUid != request.auth.uid;
     }
 
     // =========================================================================
-    // 3. /users/{userId} (Private Account & PII; strictly no passwordHash)
+    // 3. /users/{userId} (Private Account & PII; strictly no passwordHash & no admin role)
     // =========================================================================
     function isValidUserSchema(data, userId) {
       let allowedKeys = [
@@ -165,7 +186,7 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow get: if isOwner(userId) || isAdmin();
-      allow list: if isBootstrapAdmin();
+      allow list: if isAdmin();
 
       // Self-registration cannot escalate role beyond 'patient' or mark verificationStatus approved
       allow create: if isValidId(userId)
@@ -192,6 +213,10 @@ service cloud.firestore {
           || (
             isOwner(userId)
             && request.resource.data.role == resource.data.role
+            && (
+              request.resource.data.email == resource.data.email
+              || ('email' in request.auth.token && request.resource.data.email == request.auth.token.email)
+            )
             && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == resource.data.get('isAdmin', false))
             && (
               !('verificationStatus' in request.resource.data)
@@ -209,7 +234,8 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if false;
+      // Allow admin to delete legacy accidental /users/{adminUid} doc during isolation cleanup
+      allow delete: if isOwner(userId) && isAdmin();
     }
 
     // =========================================================================
@@ -243,8 +269,9 @@ service cloud.firestore {
     }
 
     function isVerifiedProUser(profId) {
-      let u = get(/databases/$(database)/documents/users/$(profId)).data;
-      return u.role != 'patient' && u.get('verificationStatus', 'none') == 'approved';
+      return exists(/databases/$(database)/documents/users/$(profId))
+        && get(/databases/$(database)/documents/users/$(profId)).data.role in ['psychologist', 'therapist', 'psychoanalyst', 'pastor']
+        && get(/databases/$(database)/documents/users/$(profId)).data.get('verificationStatus', 'none') == 'approved';
     }
 
     match /publicProfessionals/{profId} {
@@ -259,8 +286,11 @@ service cloud.firestore {
     // 5. /matchingProfiles/{patientId} (Anonymized Patient Preferences, Zero PII)
     // =========================================================================
     match /matchingProfiles/{patientId} {
-      allow get: if isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isOwner(patientId)
+        || isAdmin()
+        || (isSignedIn() && isVerifiedProUser(request.auth.uid));
+      allow list: if isAdmin()
+        || (isSignedIn() && isVerifiedProUser(request.auth.uid));
       allow create, update: if isValidId(patientId)
         && isOwner(patientId)
         && request.resource.data.keys().hasAll(['id', 'patientId', 'displayInitials', 'patientProfile', 'updatedAt'])
@@ -272,7 +302,8 @@ service cloud.firestore {
         && request.resource.data.displayInitials is string
         && request.resource.data.displayInitials.size() <= 60
         && request.resource.data.patientProfile is map
-        && request.resource.data.updatedAt is string;
+        && request.resource.data.updatedAt is string
+        && request.resource.data.updatedAt.size() <= 60;
       allow delete: if isOwner(patientId) || isAdmin();
     }
 
@@ -303,7 +334,8 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(slotId)
         && isValidSlotSchema(request.resource.data, slotId)
-        && request.resource.data.psychologistId == request.auth.uid;
+        && request.resource.data.psychologistId == request.auth.uid
+        && isVerifiedProUser(request.auth.uid);
       allow update: if isSignedIn()
         && isValidId(slotId)
         && isValidSlotSchema(request.resource.data, slotId)
@@ -362,22 +394,30 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         resource.data.patientId == request.auth.uid
         || resource.data.psychologistId == request.auth.uid
-        || isBootstrapAdmin()
+        || isAdmin()
       );
       allow create: if isSignedIn()
         && isValidId(appointmentId)
         && isValidAppointmentSchema(request.resource.data, appointmentId)
         && request.resource.data.patientId == request.auth.uid
+        && request.resource.data.psychologistId != request.auth.uid
+        && exists(/databases/$(database)/documents/publicProfessionals/$(request.resource.data.psychologistId))
         && request.resource.data.status == 'scheduled';
       allow update: if isSignedIn()
         && isValidId(appointmentId)
         && isValidAppointmentSchema(request.resource.data, appointmentId)
-        && (resource.data.patientId == request.auth.uid || resource.data.psychologistId == request.auth.uid)
         && request.resource.data.id == resource.data.id
         && request.resource.data.patientId == resource.data.patientId
         && request.resource.data.psychologistId == resource.data.psychologistId
         && request.resource.data.createdAt == resource.data.createdAt
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && (
+          isAdmin()
+          || (
+            (resource.data.patientId == request.auth.uid || resource.data.psychologistId == request.auth.uid)
+            && !(resource.data.status in ['completed', 'cancelled'])
+          )
+        );
       allow delete: if false;
     }
 
@@ -385,28 +425,46 @@ service cloud.firestore {
     // 8. /appointmentLocks/{lockId} (Atomic Double-Book Guard)
     // =========================================================================
     match /appointmentLocks/{lockId} {
-      allow get: if isSignedIn();
+      allow get: if isSignedIn() && (
+        resource == null
+        || resource.data.patientId == request.auth.uid
+        || resource.data.psychologistId == request.auth.uid
+        || resource.data.status == 'cancelled'
+        || isAdmin()
+      );
       allow list: if false;
       allow create: if isSignedIn()
         && isValidId(lockId)
         && request.resource.data.keys().hasAll(['id', 'appointmentId', 'psychologistId', 'patientId', 'date', 'time', 'status', 'updatedAt'])
         && request.resource.data.keys().hasOnly(['id', 'appointmentId', 'psychologistId', 'patientId', 'date', 'time', 'status', 'updatedAt'])
         && request.resource.data.id == lockId
+        && request.resource.data.appointmentId is string && request.resource.data.appointmentId.size() <= 128
+        && request.resource.data.psychologistId is string && request.resource.data.psychologistId.size() <= 128
+        && request.resource.data.psychologistId != request.auth.uid
         && request.resource.data.patientId == request.auth.uid
+        && request.resource.data.date is string && request.resource.data.date.size() == 10
+        && request.resource.data.time is string && request.resource.data.time.size() <= 10
+        && request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 60
         && request.resource.data.status == 'scheduled';
       allow update: if isSignedIn()
         && isValidId(lockId)
         && request.resource.data.keys().hasAll(['id', 'appointmentId', 'psychologistId', 'patientId', 'date', 'time', 'status', 'updatedAt'])
         && request.resource.data.keys().hasOnly(['id', 'appointmentId', 'psychologistId', 'patientId', 'date', 'time', 'status', 'updatedAt'])
         && request.resource.data.id == resource.data.id
+        && request.resource.data.psychologistId == resource.data.psychologistId
+        && request.resource.data.date == resource.data.date
+        && request.resource.data.time == resource.data.time
+        && request.resource.data.updatedAt is string && request.resource.data.updatedAt.size() <= 60
         && (
           (
             (resource.data.patientId == request.auth.uid || resource.data.psychologistId == request.auth.uid)
+            && request.resource.data.patientId == resource.data.patientId
             && isValidAppointmentStatus(request.resource.data.status)
           )
           || (
             resource.data.status == 'cancelled'
             && request.resource.data.patientId == request.auth.uid
+            && request.resource.data.psychologistId != request.auth.uid
             && request.resource.data.status == 'scheduled'
           )
         );
@@ -437,8 +495,8 @@ service cloud.firestore {
     }
 
     match /medicalRecords/{recordId} {
-      allow get: if isSignedIn() && (resource.data.psychologistId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.psychologistId == request.auth.uid || isBootstrapAdmin());
+      allow get: if isSignedIn() && resource.data.psychologistId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.psychologistId == request.auth.uid;
       allow create: if isSignedIn()
         && isValidId(recordId)
         && isValidMedicalRecordSchema(request.resource.data, recordId)
@@ -478,8 +536,8 @@ service cloud.firestore {
     }
 
     match /psychologicalRecords/{recordId} {
-      allow get: if isSignedIn() && (resource.data.professionalId == request.auth.uid || isAdmin());
-      allow list: if isSignedIn() && (resource.data.professionalId == request.auth.uid || isBootstrapAdmin());
+      allow get: if isSignedIn() && resource.data.professionalId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.professionalId == request.auth.uid;
       allow create: if isSignedIn()
         && isValidId(recordId)
         && isValidPsychologicalRecordSchema(request.resource.data, recordId)
@@ -520,12 +578,14 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(formId)
         && isValidClinicalFormSchema(request.resource.data, formId)
-        && request.resource.data.professionalId == request.auth.uid;
+        && request.resource.data.professionalId == request.auth.uid
+        && isVerifiedProUser(request.auth.uid);
       allow update: if isSignedIn()
         && isValidId(formId)
         && isValidClinicalFormSchema(request.resource.data, formId)
         && resource.data.professionalId == request.auth.uid
         && request.resource.data.professionalId == resource.data.professionalId
+        && request.resource.data.createdAt == resource.data.createdAt
         && request.resource.data.id == resource.data.id;
       allow delete: if isSignedIn() && (resource.data.professionalId == request.auth.uid || isAdmin());
     }
@@ -631,21 +691,35 @@ service cloud.firestore {
     match /messages/{messageId} {
       allow get: if isSignedIn() && (
         resource.data.senderId == request.auth.uid
+        || ('participantIds' in resource.data && resource.data.participantIds is list && request.auth.uid in resource.data.participantIds)
         || get(/databases/$(database)/documents/appointments/$(resource.data.appointmentId)).data.patientId == request.auth.uid
         || get(/databases/$(database)/documents/appointments/$(resource.data.appointmentId)).data.psychologistId == request.auth.uid
-        || isAdmin()
       );
-      allow list: if isSignedIn();
+      allow list: if isSignedIn() && (
+        resource.data.senderId == request.auth.uid
+        || ('participantIds' in resource.data && resource.data.participantIds is list && request.auth.uid in resource.data.participantIds)
+      );
       allow create: if isSignedIn()
         && isValidId(messageId)
-        && request.resource.data.keys().hasAll(['id', 'appointmentId', 'senderId', 'senderName', 'senderRole', 'text', 'timestamp'])
-        && request.resource.data.keys().hasOnly(['id', 'appointmentId', 'senderId', 'senderName', 'senderRole', 'text', 'timestamp'])
+        && request.resource.data.keys().hasAll(['id', 'appointmentId', 'participantIds', 'senderId', 'senderName', 'senderRole', 'text', 'timestamp'])
+        && request.resource.data.keys().hasOnly(['id', 'appointmentId', 'participantIds', 'senderId', 'senderName', 'senderRole', 'text', 'timestamp'])
         && request.resource.data.id == messageId
         && request.resource.data.senderId == request.auth.uid
+        && request.resource.data.participantIds is list
+        && request.resource.data.participantIds.size() == 2
+        && request.auth.uid in request.resource.data.participantIds
+        && exists(/databases/$(database)/documents/appointments/$(request.resource.data.appointmentId))
+        && (
+          get(/databases/$(database)/documents/appointments/$(request.resource.data.appointmentId)).data.patientId == request.auth.uid
+          || get(/databases/$(database)/documents/appointments/$(request.resource.data.appointmentId)).data.psychologistId == request.auth.uid
+        )
+        && get(/databases/$(database)/documents/appointments/$(request.resource.data.appointmentId)).data.patientId in request.resource.data.participantIds
+        && get(/databases/$(database)/documents/appointments/$(request.resource.data.appointmentId)).data.psychologistId in request.resource.data.participantIds
         && request.resource.data.text is string
         && request.resource.data.text.size() >= 1
         && request.resource.data.text.size() <= 1500
-        && request.resource.data.timestamp is string;
+        && request.resource.data.timestamp is string
+        && request.resource.data.timestamp.size() <= 60;
       allow update, delete: if false;
     }
 
@@ -671,12 +745,15 @@ service cloud.firestore {
       allow delete: if false;
 
       match /offerCandidates/{candidateId} {
-        allow get: if isSignedIn() && (
+        allow get: if isSignedIn() && isValidId(candidateId) && (
           get(/databases/$(database)/documents/appointments/$(appointmentId)).data.psychologistId == request.auth.uid
           || get(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId == request.auth.uid
         );
-        allow list: if isSignedIn();
-        allow create: if isSignedIn() && (
+        allow list: if isSignedIn() && (
+          get(/databases/$(database)/documents/appointments/$(appointmentId)).data.psychologistId == request.auth.uid
+          || get(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId == request.auth.uid
+        );
+        allow create: if isSignedIn() && isValidId(candidateId) && (
           get(/databases/$(database)/documents/appointments/$(appointmentId)).data.psychologistId == request.auth.uid
           || get(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId == request.auth.uid
         );
@@ -684,12 +761,15 @@ service cloud.firestore {
       }
 
       match /answerCandidates/{candidateId} {
-        allow get: if isSignedIn() && (
+        allow get: if isSignedIn() && isValidId(candidateId) && (
           get(/databases/$(database)/documents/appointments/$(appointmentId)).data.psychologistId == request.auth.uid
           || get(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId == request.auth.uid
         );
-        allow list: if isSignedIn();
-        allow create: if isSignedIn() && (
+        allow list: if isSignedIn() && (
+          get(/databases/$(database)/documents/appointments/$(appointmentId)).data.psychologistId == request.auth.uid
+          || get(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId == request.auth.uid
+        );
+        allow create: if isSignedIn() && isValidId(candidateId) && (
           get(/databases/$(database)/documents/appointments/$(appointmentId)).data.psychologistId == request.auth.uid
           || get(/databases/$(database)/documents/appointments/$(appointmentId)).data.patientId == request.auth.uid
         );
@@ -717,11 +797,13 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['id', 'professionalId', 'professionalName', 'patientId', 'patientName', 'message', 'proposedDate', 'proposedTime', 'profileLink', 'status', 'createdAt'])
         && request.resource.data.id == inviteId
         && request.resource.data.professionalId == request.auth.uid
+        && isVerifiedProUser(request.auth.uid)
         && request.resource.data.status == 'pending'
         && request.resource.data.message is string && request.resource.data.message.size() <= 2000;
       allow update: if isSignedIn()
         && isValidId(inviteId)
         && (resource.data.patientId == request.auth.uid || resource.data.professionalId == request.auth.uid)
+        && resource.data.status == 'pending'
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
         && request.resource.data.status in ['pending', 'accepted', 'declined'];
       allow delete: if false;
@@ -758,7 +840,8 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && isValidId(unitId)
         && isValidClinicUnitSchema(request.resource.data, unitId)
-        && request.resource.data.createdByUserId == request.auth.uid;
+        && request.resource.data.createdByUserId == request.auth.uid
+        && isVerifiedProUser(request.auth.uid);
       allow update: if isSignedIn()
         && isValidId(unitId)
         && isValidClinicUnitSchema(request.resource.data, unitId)
@@ -786,6 +869,12 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['id', 'unitId', 'unitTradeName', 'patientName', 'targetProfessionalName', 'createdAt'])
         && request.resource.data.keys().hasOnly(['id', 'unitId', 'unitOwnerId', 'unitTradeName', 'patientId', 'patientName', 'patientPhone', 'targetProfessionalName', 'createdAt'])
         && request.resource.data.id == checkinId
+        && request.resource.data.unitId is string && request.resource.data.unitId.size() >= 1 && request.resource.data.unitId.size() <= 128
+        && exists(/databases/$(database)/documents/clinicUnits/$(request.resource.data.unitId))
+        && request.resource.data.unitTradeName is string && request.resource.data.unitTradeName.size() <= 150
+        && request.resource.data.targetProfessionalName is string && request.resource.data.targetProfessionalName.size() <= 120
+        && request.resource.data.createdAt is string && request.resource.data.createdAt.size() <= 60
+        && isSafeOptionalString(request.resource.data, 'unitOwnerId', 128)
         && request.resource.data.patientName is string && request.resource.data.patientName.size() >= 1 && request.resource.data.patientName.size() <= 120
         && (!('patientId' in request.resource.data) || (isSignedIn() && request.resource.data.patientId == request.auth.uid))
         && isSafeOptionalString(request.resource.data, 'patientPhone', 30);
@@ -836,6 +925,8 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['id', 'professionalId', 'patientId', 'patientName', 'isAnonymousInitials', 'rating', 'comment', 'careType', 'createdAt'])
         && request.resource.data.id == testimonialId
         && request.resource.data.patientId == request.auth.uid
+        && request.resource.data.professionalId != request.auth.uid
+        && exists(/databases/$(database)/documents/publicProfessionals/$(request.resource.data.professionalId))
         && request.resource.data.rating is number && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
         && request.resource.data.comment is string && request.resource.data.comment.size() >= 1 && request.resource.data.comment.size() <= 1500;
       allow update: if false;
@@ -843,11 +934,17 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // 21. /contactInquiries/{inquiryId} (Public Write-Once Support Form)
+    // 21. /contactInquiries/{inquiryId} (Public Write-Once Support Form + Admin Triage)
     // =========================================================================
     match /contactInquiries/{inquiryId} {
-      allow get, update, delete: if isAdmin();
-      allow list: if isBootstrapAdmin();
+      allow get, list, delete: if isAdmin();
+      allow update: if isAdmin()
+        && isValidId(inquiryId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy', 'adminNotes'])
+        && request.resource.data.status in ['pending', 'in_progress', 'reviewed', 'resolved']
+        && isSafeOptionalString(request.resource.data, 'reviewedAt', 60)
+        && isSafeOptionalString(request.resource.data, 'reviewedBy', 150)
+        && isSafeOptionalString(request.resource.data, 'adminNotes', 2000);
       allow create: if isValidId(inquiryId)
         && request.resource.data.keys().hasAll(['id', 'name', 'email', 'subject', 'message', 'protocol', 'status', 'createdAt'])
         && request.resource.data.keys().hasOnly(['id', 'name', 'email', 'phone', 'subject', 'message', 'protocol', 'status', 'createdAt', 'firestoreTimestamp'])
@@ -856,6 +953,77 @@ service cloud.firestore {
         && request.resource.data.subject is string && request.resource.data.subject.size() >= 1 && request.resource.data.subject.size() <= 120
         && request.resource.data.message is string && request.resource.data.message.size() >= 1 && request.resource.data.message.size() <= 3000
         && request.resource.data.status == 'pending';
+    }
+
+    // =========================================================================
+    // 22. /platformConfig/{configId} (Global Platform Configuration)
+    // =========================================================================
+    function isValidPlatformConfigSchema(data, configId) {
+      let allowedKeys = [
+        'id', 'platformName', 'supportEmail', 'allowPatientRegistration',
+        'allowProfessionalRegistration', 'requireManualProfessionalApproval',
+        'socialCareEnabled', 'maxSessionHourlyRate', 'defaultSessionDuration',
+        'maintenanceBannerEnabled', 'maintenanceBannerMessage',
+        'updatedAt', 'updatedBy'
+      ];
+      return data.keys().hasAll(allowedKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == configId
+        && data.platformName is string && data.platformName.size() >= 1 && data.platformName.size() <= 80
+        && data.supportEmail is string && data.supportEmail.size() >= 3 && data.supportEmail.size() <= 150
+        && data.allowPatientRegistration is bool
+        && data.allowProfessionalRegistration is bool
+        && data.requireManualProfessionalApproval is bool
+        && data.socialCareEnabled is bool
+        && data.maxSessionHourlyRate is number && data.maxSessionHourlyRate >= 0 && data.maxSessionHourlyRate <= 10000
+        && data.defaultSessionDuration is number && data.defaultSessionDuration >= 15 && data.defaultSessionDuration <= 240
+        && data.maintenanceBannerEnabled is bool
+        && data.maintenanceBannerMessage is string && data.maintenanceBannerMessage.size() <= 500
+        && data.updatedAt is string && data.updatedAt.size() <= 60
+        && data.updatedBy is string && data.updatedBy.size() <= 150;
+    }
+
+    match /platformConfig/{configId} {
+      allow get: if configId == 'global';
+      allow list: if isAdmin();
+      allow create, update: if configId == 'global'
+        && isAdmin()
+        && isValidPlatformConfigSchema(request.resource.data, configId);
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // 23. /adminAuditLogs/{logId} (Immutable Platform Administration Audit Trail)
+    // =========================================================================
+    function isValidAdminAuditLogSchema(data, logId) {
+      let allowedKeys = [
+        'id', 'adminUid', 'adminEmail', 'action',
+        'targetId', 'targetLabel', 'details', 'createdAt'
+      ];
+      let validActions = [
+        'approve_professional', 'reject_professional', 'revoke_professional',
+        'update_platform_config', 'update_contact_inquiry', 'delete_contact_inquiry',
+        'delete_clinic_unit', 'delete_testimonial', 'grant_admin', 'revoke_admin'
+      ];
+      return data.keys().hasAll(['id', 'adminUid', 'adminEmail', 'action', 'details', 'createdAt'])
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == logId
+        && data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128
+        && data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 150
+        && data.action in validActions
+        && data.details is string && data.details.size() >= 1 && data.details.size() <= 1000
+        && data.createdAt is string && data.createdAt.size() <= 60
+        && isSafeOptionalString(data, 'targetId', 128)
+        && isSafeOptionalString(data, 'targetLabel', 200);
+    }
+
+    match /adminAuditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId)
+        && isAdmin()
+        && isValidAdminAuditLogSchema(request.resource.data, logId)
+        && request.resource.data.adminUid == request.auth.uid;
+      allow update, delete: if false;
     }
   }
 }
