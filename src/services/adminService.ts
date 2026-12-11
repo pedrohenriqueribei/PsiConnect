@@ -317,13 +317,36 @@ class AdminService {
     adminUid: string,
     adminEmail: string
   ): Promise<void> {
-    const cleanEmail = targetUser.email?.trim();
+    const cleanEmail = targetUser.email?.trim().toLowerCase();
     if (!cleanEmail) {
       throw new Error('O usuário selecionado não possui um e-mail cadastrado.');
     }
 
     try {
-      await sendPasswordResetEmail(auth, cleanEmail);
+      auth.languageCode = 'pt-BR';
+      const continueUrl =
+        typeof window !== 'undefined' ? `${window.location.origin}/login` : undefined;
+      if (continueUrl) {
+        try {
+          await sendPasswordResetEmail(auth, cleanEmail, {
+            url: continueUrl,
+            handleCodeInApp: false,
+          });
+        } catch (innerErr) {
+          const code = (innerErr as { code?: string })?.code || '';
+          if (
+            code === 'auth/unauthorized-continue-uri' ||
+            code === 'auth/invalid-continue-uri' ||
+            code === 'auth/missing-continue-uri'
+          ) {
+            await sendPasswordResetEmail(auth, cleanEmail);
+          } else {
+            throw innerErr;
+          }
+        }
+      } else {
+        await sendPasswordResetEmail(auth, cleanEmail);
+      }
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       switch (code) {

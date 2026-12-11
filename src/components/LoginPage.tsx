@@ -14,6 +14,7 @@ import {
 import { maskPhone } from '../utils/maskUtils';
 import { formatDateBR } from '../utils/dateUtils';
 import { BrandLogo } from './BrandLogo';
+import { auth, verifyPasswordResetCode, confirmPasswordReset } from '../services/firebase';
 import {
   ArrowLeft,
   Lock,
@@ -31,6 +32,10 @@ import {
   FileCheck,
   Building2,
   DollarSign,
+  KeyRound,
+  Eye,
+  EyeOff,
+  CheckCircle2,
 } from 'lucide-react';
 
 export interface AuthRedirectContext {
@@ -62,9 +67,38 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   onCancel,
   onPatientRegistered,
 }) => {
+  const initialActionParams = React.useMemo(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const actionMode = params.get('mode');
+      const code = params.get('oobCode');
+      if (actionMode === 'resetPassword' && code) {
+        return { oobCode: code };
+      }
+    } catch {
+      // ignore URL parsing errors
+    }
+    return null;
+  }, []);
+
   const { login, register, signInWithGoogle, sendPasswordReset } = useAuth();
-  const [mode, setMode] = useState<'login' | 'register' | 'reset'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'register' | 'reset' | 'confirm_reset'>(
+    initialActionParams ? 'confirm_reset' : initialMode
+  );
   const [resetSuccessMsg, setResetSuccessMsg] = useState('');
+  const [resetCooldownSec, setResetCooldownSec] = useState(0);
+
+  // In-app Firebase oobCode password reset states
+  const [activeOobCode, setActiveOobCode] = useState<string | null>(
+    initialActionParams?.oobCode || null
+  );
+  const [oobChecking, setOobChecking] = useState(Boolean(initialActionParams?.oobCode));
+  const [oobEmail, setOobEmail] = useState('');
+  const [oobError, setOobError] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+
   const [accountCategory, setAccountCategory] = useState<'patient' | 'professional'>(
     initialRole === 'patient' ? 'patient' : 'professional'
   );
@@ -88,6 +122,55 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const [hourlyRate, setHourlyRate] = useState<string>('180,00');
   const [errorMessage, setErrorMessage] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const clearActionQueryParams = React.useCallback(() => {
+    try {
+      const url = new URL(window.location.href);
+      ['mode', 'oobCode', 'apiKey', 'lang', 'continueUrl'].forEach(param =>
+        url.searchParams.delete(param)
+      );
+      const nextSearch = url.searchParams.toString();
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`
+      );
+    } catch {
+      // ignore URL cleanup errors
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (!activeOobCode) return;
+    let cancelled = false;
+    setOobChecking(true);
+    setOobError('');
+    verifyPasswordResetCode(auth, activeOobCode)
+      .then(verifiedEmail => {
+        if (cancelled) return;
+        setOobEmail(verifiedEmail);
+        setEmail(verifiedEmail);
+        setOobChecking(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setOobError(
+          'Este link de redefinição expirou, já foi utilizado ou é inválido. Solicite um novo link abaixo.'
+        );
+        setOobChecking(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeOobCode]);
+
+  React.useEffect(() => {
+    if (resetCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setResetCooldownSec(prev => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resetCooldownSec]);
 
   const currentProfConfig = PROFESSIONAL_TYPES_CONFIG[selectedProfessionalType];
 
@@ -132,11 +215,53 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setResetSuccessMsg('');
     setLoading(true);
 
+    if (mode === 'confirm_reset') {
+      if (!activeOobCode) {
+        setErrorMessage('Código de redefinição ausente. Solicite um novo link.');
+        setLoading(false);
+        return;
+      }
+      if (newPassword.length < 6) {
+        setErrorMessage('A nova senha deve ter no mínimo 6 caracteres.');
+        setLoading(false);
+        return;
+      }
+      if (newPassword !== confirmNewPassword) {
+        setErrorMessage('As senhas digitadas não coincidem.');
+        setLoading(false);
+        return;
+      }
+      try {
+        await confirmPasswordReset(auth, activeOobCode, newPassword);
+        clearActionQueryParams();
+        setActiveOobCode(null);
+        setNewPassword('');
+        setConfirmNewPassword('');
+        setPassword('');
+        setMode('login');
+        setResetSuccessMsg('Senha redefinida com sucesso! Agora você já pode entrar com sua nova senha.');
+      } catch {
+        setErrorMessage(
+          'Não foi possível concluir a redefinição. O link pode ter expirado — solicite um novo e-mail de recuperação.'
+        );
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     if (mode === 'reset') {
+      if (resetCooldownSec > 0) {
+        setLoading(false);
+        return;
+      }
       const res = await sendPasswordReset(email);
       setLoading(false);
       if (res.success) {
-        setResetSuccessMsg('Se houver uma conta associada a este e-mail, enviamos o link de redefinição de senha.');
+        setResetCooldownSec(30);
+        setResetSuccessMsg(
+          'Solicitação processada! Se houver uma conta com login por e-mail e senha para este endereço, enviamos o link de redefinição.'
+        );
       } else {
         setErrorMessage(res.error || 'Não foi possível enviar o e-mail de redefinição.');
       }
@@ -309,10 +434,20 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <BrandLogo size="sm" showText={false} animated={false} />
             <div>
               <h1 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight">
-                {mode === 'login' ? 'Entrar na sua Conta' : 'Criar Nova Conta'}
+                {mode === 'confirm_reset'
+                  ? 'Definir Nova Senha'
+                  : mode === 'reset'
+                  ? 'Recuperar Senha'
+                  : mode === 'login'
+                  ? 'Entrar na sua Conta'
+                  : 'Criar Nova Conta'}
               </h1>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {mode === 'login'
+                {mode === 'confirm_reset'
+                  ? 'Escolha uma nova senha segura para acessar sua conta'
+                  : mode === 'reset'
+                  ? 'Receba um link de redefinição no e-mail cadastrado'
+                  : mode === 'login'
                   ? 'Autenticação segura para agendar sessões e acompanhar seu cuidado'
                   : 'Preencha seus dados para acessar imediatamente'}
               </p>
@@ -321,41 +456,42 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         </div>
 
         <div className="p-6 space-y-5">
-          {/* Mode Tabs */}
-          <div className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => {
-                setMode('login');
-                setErrorMessage('');
-                setResetSuccessMsg('');
-              }}
-              className={`py-2 rounded-lg transition-all cursor-pointer ${
-                mode === 'login' || mode === 'reset'
-                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Já tenho conta
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMode('register');
-                setErrorMessage('');
-                setResetSuccessMsg('');
-              }}
-              className={`py-2 rounded-lg transition-all cursor-pointer ${
-                mode === 'register'
-                  ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Criar conta rápida
-            </button>
-          </div>
+          {mode !== 'confirm_reset' && (
+            <div className="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('login');
+                  setErrorMessage('');
+                  setResetSuccessMsg('');
+                }}
+                className={`py-2 rounded-lg transition-all cursor-pointer ${
+                  mode === 'login' || mode === 'reset'
+                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Já tenho conta
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('register');
+                  setErrorMessage('');
+                  setResetSuccessMsg('');
+                }}
+                className={`py-2 rounded-lg transition-all cursor-pointer ${
+                  mode === 'register'
+                    ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                Criar conta rápida
+              </button>
+            </div>
+          )}
 
-          {mode !== 'reset' && (
+          {mode !== 'reset' && mode !== 'confirm_reset' && (
             <>
               {/* Google Auth */}
               <button
@@ -400,6 +536,117 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             </>
           )}
 
+          {mode === 'confirm_reset' ? (
+            <div className="space-y-4">
+              {oobChecking ? (
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 text-center">
+                  Validando link de redefinição de senha...
+                </div>
+              ) : oobError ? (
+                <div className="space-y-3">
+                  <div className="flex items-start gap-2 p-3 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded-xl">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{oobError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearActionQueryParams();
+                      setActiveOobCode(null);
+                      setOobError('');
+                      setMode('reset');
+                    }}
+                    className="w-full py-2.5 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-xl transition-colors cursor-pointer"
+                  >
+                    Solicitar novo link de redefinição
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  {errorMessage && (
+                    <div className="flex items-start gap-2 p-3 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded-xl">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{errorMessage}</span>
+                    </div>
+                  )}
+
+                  {oobEmail && (
+                    <div className="p-3 rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-xs text-sky-900 dark:text-sky-100 flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+                      <span>
+                        Redefinindo senha da conta <span className="font-semibold">{oobEmail}</span>
+                      </span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Nova senha
+                    </label>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
+                      <input
+                        type={showNewPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={newPassword}
+                        onChange={e => setNewPassword(e.target.value)}
+                        placeholder="Mínimo 6 caracteres"
+                        className="w-full pl-9 pr-10 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-sky-600"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPassword(v => !v)}
+                        className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer"
+                        aria-label={showNewPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                      >
+                        {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                      Confirmar nova senha
+                    </label>
+                    <div className="relative">
+                      <Lock className="absolute left-3 top-2.5 w-4 h-4 text-slate-400" />
+                      <input
+                        type={showNewPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        value={confirmNewPassword}
+                        onChange={e => setConfirmNewPassword(e.target.value)}
+                        placeholder="Repita a nova senha"
+                        className="w-full pl-9 pr-3 py-2 text-sm bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-sky-600"
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="w-full py-3 text-sm font-bold text-white bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-50 rounded-xl shadow-sm transition-colors cursor-pointer"
+                  >
+                    {loading ? 'Salvando nova senha...' : 'Salvar Nova Senha'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearActionQueryParams();
+                      setActiveOobCode(null);
+                      setErrorMessage('');
+                      setMode('login');
+                    }}
+                    className="w-full py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-sky-700 cursor-pointer"
+                  >
+                    Voltar para o login
+                  </button>
+                </form>
+              )}
+            </div>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             {errorMessage && (
               <div className="flex items-start gap-2 p-3 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded-xl">
@@ -409,9 +656,33 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             )}
 
             {resetSuccessMsg && (
-              <div className="flex items-start gap-2 p-3 text-xs text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl">
-                <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{resetSuccessMsg}</span>
+              <div className="p-3.5 text-xs text-emerald-900 dark:text-emerald-100 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl space-y-2">
+                <div className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                  <span className="font-medium">{resetSuccessMsg}</span>
+                </div>
+                {mode === 'reset' && (
+                  <ul className="pl-6 list-disc space-y-1 text-[11px] text-emerald-800/90 dark:text-emerald-200/90 leading-relaxed">
+                    <li>
+                      Verifique as pastas <strong>Spam</strong>, <strong>Lixo Eletrônico</strong> ou <strong>Promoções</strong> (procure por{' '}
+                      <span className="font-mono">noreply@gen-lang-client-0089165944.firebaseapp.com</span>).
+                    </li>
+                    <li>
+                      Se você criou sua conta clicando em <strong>Continuar com o Google</strong>, não há senha cadastrada para redefinir — basta entrar com o Google abaixo.
+                    </li>
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {mode === 'reset' && !resetSuccessMsg && (
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed space-y-1">
+                <p>
+                  Informe o e-mail cadastrado com <strong>e-mail e senha</strong> para receber o link de redefinição.
+                </p>
+                <p className="text-slate-500 dark:text-slate-400">
+                  Contas criadas via <strong>Google</strong> não usam senha separada e devem acessar diretamente pelo botão do Google.
+                </p>
               </div>
             )}
 
@@ -643,13 +914,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || (mode === 'reset' && resetCooldownSec > 0)}
               className="w-full py-3 text-sm font-bold text-white bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 disabled:opacity-50 rounded-xl shadow-sm transition-colors cursor-pointer"
             >
               {loading
                 ? 'Processando...'
                 : mode === 'reset'
-                ? 'Enviar Link de Redefinição'
+                ? resetCooldownSec > 0
+                  ? `Aguarde ${resetCooldownSec}s para reenviar`
+                  : resetSuccessMsg
+                  ? 'Reenviar Link de Redefinição'
+                  : 'Enviar Link de Redefinição'
                 : mode === 'login'
                 ? redirectContext
                   ? 'Entrar e Continuar'
@@ -660,19 +935,48 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             </button>
 
             {mode === 'reset' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('login');
-                  setErrorMessage('');
-                  setResetSuccessMsg('');
-                }}
-                className="w-full py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-sky-700 cursor-pointer"
-              >
-                Voltar para o login
-              </button>
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleGoogleAuth}
+                  className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-xl transition-colors cursor-pointer"
+                >
+                  <svg className="w-4 h-4" viewBox="0 0 24 24">
+                    <path
+                      fill="#4285F4"
+                      d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                    />
+                  </svg>
+                  <span>Minha conta é Google — Entrar com o Google</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setErrorMessage('');
+                    setResetSuccessMsg('');
+                  }}
+                  className="w-full py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-sky-700 cursor-pointer"
+                >
+                  Voltar para o login
+                </button>
+              </div>
             )}
           </form>
+          )}
 
           <div className="pt-2 flex items-center justify-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
             <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />

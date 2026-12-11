@@ -189,10 +189,23 @@ const resolveTabForAuthState = (
   return PUBLIC_TABS.has(tab) ? tab : 'home';
 };
 
+const hasPasswordResetActionParams = (search: string = window.location.search): boolean => {
+  try {
+    const params = new URLSearchParams(search);
+    return params.get('mode') === 'resetPassword' && Boolean(params.get('oobCode'));
+  } catch {
+    return false;
+  }
+};
+
 const resolveTabFromPathname = (
   pathname: string,
   currentUser: User | null
 ): string => {
+  if (!currentUser && hasPasswordResetActionParams()) {
+    return 'login';
+  }
+
   if (extractProfessionalIdFromPath(pathname)) {
     return resolveTabForAuthState('public-profile', currentUser);
   }
@@ -534,7 +547,8 @@ const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig 
     }
     const targetPath = getPathForTab(resolvedTab, user, publicProfileId);
     if (window.location.pathname !== targetPath) {
-      const keepSearch = resolvedTab === 'login' ? window.location.search : '';
+      const keepSearch =
+        resolvedTab === 'login' || hasPasswordResetActionParams() ? window.location.search : '';
       window.history.replaceState(
         { tab: resolvedTab, professionalId: publicProfileId },
         '',
@@ -557,7 +571,8 @@ const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig 
       setNavNonce(n => n + 1);
       const targetPath = getPathForTab(nextTab, user, nextProfId);
       if (window.location.pathname !== targetPath) {
-        const keepSearch = nextTab === 'login' ? window.location.search : '';
+        const keepSearch =
+          nextTab === 'login' || hasPasswordResetActionParams() ? window.location.search : '';
         window.history.replaceState(
           { tab: nextTab, professionalId: nextProfId },
           '',

@@ -507,11 +507,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const sendPasswordReset = async (email: string): Promise<{ success: boolean; error?: string }> => {
-    if (!email.trim()) {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) {
       return { success: false, error: 'Informe seu e-mail cadastrado para recuperar a senha.' };
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return { success: false, error: 'Informe um endereço de e-mail válido.' };
+    }
     try {
-      await sendPasswordResetEmail(auth, email.trim());
+      auth.languageCode = 'pt-BR';
+      const continueUrl =
+        typeof window !== 'undefined' ? `${window.location.origin}/login` : undefined;
+      if (continueUrl) {
+        try {
+          await sendPasswordResetEmail(auth, cleanEmail, {
+            url: continueUrl,
+            handleCodeInApp: false,
+          });
+          return { success: true };
+        } catch (innerErr) {
+          const code = (innerErr as { code?: string })?.code || '';
+          if (
+            code === 'auth/unauthorized-continue-uri' ||
+            code === 'auth/invalid-continue-uri' ||
+            code === 'auth/missing-continue-uri'
+          ) {
+            await sendPasswordResetEmail(auth, cleanEmail);
+            return { success: true };
+          }
+          throw innerErr;
+        }
+      }
+      await sendPasswordResetEmail(auth, cleanEmail);
       return { success: true };
     } catch (err) {
       return { success: false, error: translateFirebaseAuthError(err) };

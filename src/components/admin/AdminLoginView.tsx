@@ -25,6 +25,15 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onExitToProducti
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [resetMsg, setResetMsg] = useState('');
+  const [resetCooldownSec, setResetCooldownSec] = useState(0);
+
+  React.useEffect(() => {
+    if (resetCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setResetCooldownSec(prev => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [resetCooldownSec]);
 
   // Logged into a non-admin production account (patient or professional) while accessing /admin
   if (user && !isAdmin) {
@@ -95,10 +104,17 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onExitToProducti
     setLoading(true);
 
     if (mode === 'reset') {
+      if (resetCooldownSec > 0) {
+        setLoading(false);
+        return;
+      }
       const res = await sendPasswordReset(email);
       setLoading(false);
       if (res.success) {
-        setResetMsg('Se houver uma conta administrativa associada a este e-mail, enviamos o link de redefinição.');
+        setResetCooldownSec(30);
+        setResetMsg(
+          'Solicitação processada! Se existir uma conta administrativa com login por e-mail e senha para este endereço, o link foi enviado. Verifique Spam / Lixo Eletrônico ou utilize o login via Google caso sua conta admin seja vinculada ao Google.'
+        );
       } else {
         setErrorMsg(res.error || 'Não foi possível enviar o e-mail de redefinição.');
       }
@@ -184,9 +200,14 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onExitToProducti
             )}
 
             {resetMsg && (
-              <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
-                <span>{resetMsg}</span>
+              <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 space-y-2">
+                <div className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>{resetMsg}</span>
+                </div>
+                <p className="text-[11px] text-emerald-900/80 dark:text-emerald-300/90 pl-6 leading-relaxed">
+                  Dica: procure por mensagens de <span className="font-mono">noreply@gen-lang-client-0089165944.firebaseapp.com</span> caso não apareça na caixa principal.
+                </p>
               </div>
             )}
 
@@ -282,28 +303,42 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onExitToProducti
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || (mode === 'reset' && resetCooldownSec > 0)}
                 className="w-full py-2.5 px-4 rounded-lg bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 text-xs font-semibold text-white transition-colors disabled:opacity-50 cursor-pointer"
               >
                 {loading
                   ? 'Validando acesso...'
                   : mode === 'login'
                   ? 'Acessar Console Administrativo'
+                  : resetCooldownSec > 0
+                  ? `Aguarde ${resetCooldownSec}s para reenviar`
+                  : resetMsg
+                  ? 'Reenviar Link de Redefinição'
                   : 'Enviar Link de Redefinição'}
               </button>
 
               {mode === 'reset' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setErrorMsg('');
-                    setResetMsg('');
-                  }}
-                  className="w-full py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                >
-                  Voltar para autenticação
-                </button>
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={handleGoogleLogin}
+                    className="w-full py-2 px-4 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                  >
+                    Entrar com Conta Google Autorizada
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('login');
+                      setErrorMsg('');
+                      setResetMsg('');
+                    }}
+                    className="w-full py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                  >
+                    Voltar para autenticação
+                  </button>
+                </div>
               )}
             </form>
           </div>
