@@ -552,8 +552,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
                 <ul className="pl-6 list-disc space-y-1 text-[11px] text-emerald-800 leading-relaxed">
                   <li>
-                    Confira as pastas <strong>Spam</strong>, <strong>Lixo Eletrônico</strong> ou <strong>Promoções</strong> (remetente{' '}
-                    <span className="font-mono">noreply@gen-lang-client-0089165944.firebaseapp.com</span>).
+                    Confira as pastas <strong>Spam</strong>, <strong>Lixo Eletrônico</strong> ou <strong>Promoções</strong> (procure por mensagens da{' '}
+                    <strong>PsiConnect</strong>).
                   </li>
                   <li>
                     Contas criadas pelo botão <strong>Continuar com o Google</strong> não recebem e-mail de senha — acesse clicando no botão do Google abaixo.

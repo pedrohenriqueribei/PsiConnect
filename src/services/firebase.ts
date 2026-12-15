@@ -11,6 +11,7 @@ import {
   verifyPasswordResetCode,
   confirmPasswordReset,
   sendEmailVerification,
+  applyActionCode,
   updatePassword,
   reload,
   User as FirebaseUser,
@@ -157,6 +158,7 @@ export {
   verifyPasswordResetCode,
   confirmPasswordReset,
   sendEmailVerification,
+  applyActionCode,
   updatePassword,
   reload,
 };

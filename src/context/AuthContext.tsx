@@ -21,11 +21,13 @@ import {
   onAuthStateChanged,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
-  sendPasswordResetEmail,
-  sendEmailVerification,
   reload,
   FirebaseUser,
 } from '../services/firebase';
+import {
+  sendForgotPasswordEmailViaResend,
+  sendVerifyAccountEmailViaResend,
+} from '../services/emailService';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 
 export type RegisterInput = Omit<User, 'id' | 'joinedAt'> & {
@@ -461,9 +463,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const fbUser = cred.user;
 
       try {
-        await sendEmailVerification(fbUser);
+        await sendVerifyAccountEmailViaResend({
+          to: fbUser.email || normalizedEmail,
+          recipientName: data.name.trim(),
+        });
       } catch {
-        // Non-fatal if verification email dispatch throttles
+        // Non-fatal if verification email dispatch throttles or server is not yet configured
       }
 
       const requestedProf = isProfessionalRole(desiredRole);
@@ -515,33 +520,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: false, error: 'Informe um endereço de e-mail válido.' };
     }
     try {
-      auth.languageCode = 'pt-BR';
-      const continueUrl =
-        typeof window !== 'undefined' ? `${window.location.origin}/login` : undefined;
-      if (continueUrl) {
-        try {
-          await sendPasswordResetEmail(auth, cleanEmail, {
-            url: continueUrl,
-            handleCodeInApp: false,
-          });
-          return { success: true };
-        } catch (innerErr) {
-          const code = (innerErr as { code?: string })?.code || '';
-          if (
-            code === 'auth/unauthorized-continue-uri' ||
-            code === 'auth/invalid-continue-uri' ||
-            code === 'auth/missing-continue-uri'
-          ) {
-            await sendPasswordResetEmail(auth, cleanEmail);
-            return { success: true };
-          }
-          throw innerErr;
-        }
+      const res = await sendForgotPasswordEmailViaResend({ to: cleanEmail });
+      if (!res.ok) {
+        return {
+          success: false,
+          error: res.error || 'Não foi possível enviar o e-mail de redefinição.',
+        };
       }
-      await sendPasswordResetEmail(auth, cleanEmail);
       return { success: true };
-    } catch (err) {
-      return { success: false, error: translateFirebaseAuthError(err) };
+    } catch {
+      return { success: false, error: 'Falha ao solicitar redefinição de senha.' };
     }
   };
 
@@ -549,11 +537,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!auth.currentUser) {
       return { success: false, error: 'Faça login para reenviar o e-mail de verificação.' };
     }
+    const targetEmail = (auth.currentUser.email || user?.email || '').trim().toLowerCase();
+    if (!targetEmail) {
+      return { success: false, error: 'E-mail da conta não encontrado.' };
+    }
     try {
-      await sendEmailVerification(auth.currentUser);
+      const res = await sendVerifyAccountEmailViaResend({
+        to: targetEmail,
+        recipientName: user?.name || auth.currentUser.displayName || undefined,
+      });
+      if (!res.ok) {
+        return {
+          success: false,
+          error: res.error || 'Não foi possível enviar o e-mail de verificação.',
+        };
+      }
+      if (res.alreadyVerified) {
+        await refreshEmailVerification();
+      }
       return { success: true };
-    } catch (err) {
-      return { success: false, error: translateFirebaseAuthError(err) };
+    } catch {
+      return { success: false, error: 'Falha ao enviar o e-mail de verificação.' };
     }
   };
 

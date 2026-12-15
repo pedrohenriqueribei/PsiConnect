@@ -31,6 +31,7 @@ import { KNOWLEDGE_ARTICLES, KnowledgeArticle } from './data/knowledgeArticles';
 import type { AuthRedirectContext } from './components/LoginPage';
 import { storage } from './services/storage';
 import { adminService } from './services/adminService';
+import { auth, applyActionCode } from './services/firebase';
 
 const PsychologistDashboard = lazy(() =>
   import('./components/PsychologistDashboard').then(m => ({ default: m.PsychologistDashboard }))
@@ -189,10 +190,11 @@ const resolveTabForAuthState = (
   return PUBLIC_TABS.has(tab) ? tab : 'home';
 };
 
-const hasPasswordResetActionParams = (search: string = window.location.search): boolean => {
+const hasAuthActionParams = (search: string = window.location.search): boolean => {
   try {
     const params = new URLSearchParams(search);
-    return params.get('mode') === 'resetPassword' && Boolean(params.get('oobCode'));
+    const mode = params.get('mode');
+    return (mode === 'resetPassword' || mode === 'verifyEmail') && Boolean(params.get('oobCode'));
   } catch {
     return false;
   }
@@ -202,7 +204,7 @@ const resolveTabFromPathname = (
   pathname: string,
   currentUser: User | null
 ): string => {
-  if (!currentUser && hasPasswordResetActionParams()) {
+  if (!currentUser && hasAuthActionParams()) {
     return 'login';
   }
 
@@ -355,6 +357,65 @@ const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig 
   const isProf = isProfessionalRole(role);
   const [verifyBannerMsg, setVerifyBannerMsg] = useState<string | null>(null);
   const [verifyBannerLoading, setVerifyBannerLoading] = useState(false);
+  const [emailVerifiedToast, setEmailVerifiedToast] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const processedVerifyCodeRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    if (!user) return;
+    try {
+      const url = new URL(window.location.href);
+      const modeParam = url.searchParams.get('mode');
+      const oobCodeParam = url.searchParams.get('oobCode');
+      if (modeParam !== 'verifyEmail' || !oobCodeParam) return;
+      if (processedVerifyCodeRef.current === oobCodeParam) return;
+      processedVerifyCodeRef.current = oobCodeParam;
+
+      let cancelled = false;
+      (async () => {
+        try {
+          await applyActionCode(auth, oobCodeParam);
+          await refreshEmailVerification();
+          if (!cancelled) {
+            setEmailVerifiedToast({
+              type: 'success',
+              message: 'E-mail verificado com sucesso! Sua conta foi validada.',
+            });
+          }
+        } catch {
+          if (!cancelled) {
+            setEmailVerifiedToast({
+              type: 'error',
+              message:
+                'Este link de validação expirou ou já foi utilizado. Caso ainda esteja pendente, clique em "Reenviar Verificação".',
+            });
+          }
+        } finally {
+          try {
+            const cleanUrl = new URL(window.location.href);
+            ['mode', 'oobCode', 'apiKey', 'lang', 'continueUrl'].forEach(p =>
+              cleanUrl.searchParams.delete(p)
+            );
+            const nextSearch = cleanUrl.searchParams.toString();
+            window.history.replaceState(
+              window.history.state,
+              '',
+              `${cleanUrl.pathname}${nextSearch ? `?${nextSearch}` : ''}${cleanUrl.hash}`
+            );
+          } catch {
+            // ignore URL cleanup errors
+          }
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+    } catch {
+      // ignore URL parsing errors
+    }
+  }, [user, refreshEmailVerification]);
 
   // Tab state: redirects to dashboard panel when logged in, or 'home' when logged out
   const [publicProfileId, setPublicProfileId] = useState<string | null>(() =>
@@ -548,7 +609,7 @@ const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig 
     const targetPath = getPathForTab(resolvedTab, user, publicProfileId);
     if (window.location.pathname !== targetPath) {
       const keepSearch =
-        resolvedTab === 'login' || hasPasswordResetActionParams() ? window.location.search : '';
+        resolvedTab === 'login' || hasAuthActionParams() ? window.location.search : '';
       window.history.replaceState(
         { tab: resolvedTab, professionalId: publicProfileId },
         '',
@@ -572,7 +633,7 @@ const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig 
       const targetPath = getPathForTab(nextTab, user, nextProfId);
       if (window.location.pathname !== targetPath) {
         const keepSearch =
-          nextTab === 'login' || hasPasswordResetActionParams() ? window.location.search : '';
+          nextTab === 'login' || hasAuthActionParams() ? window.location.search : '';
         window.history.replaceState(
           { tab: nextTab, professionalId: nextProfId },
           '',
@@ -671,6 +732,34 @@ const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig 
             <div className="max-w-7xl mx-auto flex items-center justify-center gap-2 text-center">
               <Wrench className="w-3.5 h-3.5 text-amber-400 shrink-0" />
               <span>{platformConfig.maintenanceBannerMessage}</span>
+            </div>
+          </div>
+        )}
+
+        {emailVerifiedToast && (
+          <div
+            className={`border-b px-4 py-2.5 text-xs ${
+              emailVerifiedToast.type === 'success'
+                ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                : 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-900 dark:text-rose-200'
+            }`}
+          >
+            <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                {emailVerifiedToast.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                )}
+                <span className="font-semibold">{emailVerifiedToast.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEmailVerifiedToast(null)}
+                className="text-[11px] font-semibold underline opacity-80 hover:opacity-100 cursor-pointer shrink-0"
+              >
+                Fechar
+              </button>
             </div>
           </div>
         )}

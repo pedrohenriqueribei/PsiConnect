@@ -14,7 +14,7 @@ import {
 import { maskPhone } from '../utils/maskUtils';
 import { formatDateBR } from '../utils/dateUtils';
 import { BrandLogo } from './BrandLogo';
-import { auth, verifyPasswordResetCode, confirmPasswordReset } from '../services/firebase';
+import { auth, verifyPasswordResetCode, confirmPasswordReset, applyActionCode } from '../services/firebase';
 import {
   ArrowLeft,
   Lock,
@@ -72,8 +72,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       const params = new URLSearchParams(window.location.search);
       const actionMode = params.get('mode');
       const code = params.get('oobCode');
-      if (actionMode === 'resetPassword' && code) {
-        return { oobCode: code };
+      if ((actionMode === 'resetPassword' || actionMode === 'verifyEmail') && code) {
+        return { mode: actionMode, oobCode: code };
       }
     } catch {
       // ignore URL parsing errors
@@ -83,18 +83,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
   const { login, register, signInWithGoogle, sendPasswordReset } = useAuth();
   const [mode, setMode] = useState<'login' | 'register' | 'reset' | 'confirm_reset'>(
-    initialActionParams ? 'confirm_reset' : initialMode
+    initialActionParams?.mode === 'resetPassword' ? 'confirm_reset' : initialMode
   );
   const [resetSuccessMsg, setResetSuccessMsg] = useState('');
   const [resetCooldownSec, setResetCooldownSec] = useState(0);
 
   // In-app Firebase oobCode password reset states
   const [activeOobCode, setActiveOobCode] = useState<string | null>(
-    initialActionParams?.oobCode || null
+    initialActionParams?.mode === 'resetPassword' ? initialActionParams.oobCode : null
   );
-  const [oobChecking, setOobChecking] = useState(Boolean(initialActionParams?.oobCode));
+  const [oobChecking, setOobChecking] = useState(
+    initialActionParams?.mode === 'resetPassword'
+  );
   const [oobEmail, setOobEmail] = useState('');
   const [oobError, setOobError] = useState('');
+  const [verifyEmailStatus, setVerifyEmailStatus] = useState<
+    'idle' | 'checking' | 'success' | 'error'
+  >(initialActionParams?.mode === 'verifyEmail' ? 'checking' : 'idle');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -139,6 +144,26 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       // ignore URL cleanup errors
     }
   }, []);
+
+  React.useEffect(() => {
+    if (initialActionParams?.mode !== 'verifyEmail' || !initialActionParams.oobCode) return;
+    let cancelled = false;
+    setVerifyEmailStatus('checking');
+    applyActionCode(auth, initialActionParams.oobCode)
+      .then(() => {
+        if (cancelled) return;
+        clearActionQueryParams();
+        setVerifyEmailStatus('success');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        clearActionQueryParams();
+        setVerifyEmailStatus('error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialActionParams, clearActionQueryParams]);
 
   React.useEffect(() => {
     if (!activeOobCode) return;
@@ -648,6 +673,30 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             </div>
           ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
+            {verifyEmailStatus === 'checking' && (
+              <div className="p-3.5 text-xs text-sky-900 dark:text-sky-100 bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 rounded-xl">
+                Validando seu endereço de e-mail...
+              </div>
+            )}
+
+            {verifyEmailStatus === 'success' && (
+              <div className="flex items-start gap-2 p-3.5 text-xs text-emerald-900 dark:text-emerald-100 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 rounded-xl">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                <span className="font-medium">
+                  Conta validada com sucesso! Agora você já pode entrar com seu e-mail e senha.
+                </span>
+              </div>
+            )}
+
+            {verifyEmailStatus === 'error' && (
+              <div className="flex items-start gap-2 p-3.5 text-xs text-rose-800 dark:text-rose-200 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-xl">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                <span>
+                  Este link de validação expirou ou já foi utilizado. Entre na sua conta para solicitar um novo e-mail de verificação.
+                </span>
+              </div>
+            )}
+
             {errorMessage && (
               <div className="flex items-start gap-2 p-3 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800 rounded-xl">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -664,8 +713,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 {mode === 'reset' && (
                   <ul className="pl-6 list-disc space-y-1 text-[11px] text-emerald-800/90 dark:text-emerald-200/90 leading-relaxed">
                     <li>
-                      Verifique as pastas <strong>Spam</strong>, <strong>Lixo Eletrônico</strong> ou <strong>Promoções</strong> (procure por{' '}
-                      <span className="font-mono">noreply@gen-lang-client-0089165944.firebaseapp.com</span>).
+                      Verifique as pastas <strong>Spam</strong>, <strong>Lixo Eletrônico</strong> ou <strong>Promoções</strong> (procure por mensagens da{' '}
+                      <strong>PsiConnect</strong>).
                     </li>
                     <li>
                       Se você criou sua conta clicando em <strong>Continuar com o Google</strong>, não há senha cadastrada para redefinir — basta entrar com o Google abaixo.

@@ -206,7 +206,7 @@ export const AdminLoginView: React.FC<AdminLoginViewProps> = ({ onExitToProducti
                   <span>{resetMsg}</span>
                 </div>
                 <p className="text-[11px] text-emerald-900/80 dark:text-emerald-300/90 pl-6 leading-relaxed">
-                  Dica: procure por mensagens de <span className="font-mono">noreply@gen-lang-client-0089165944.firebaseapp.com</span> caso não apareça na caixa principal.
+                  Dica: procure por mensagens da <strong>PsiConnect</strong> caso não apareça na caixa principal.
                 </p>
               </div>
             )}
