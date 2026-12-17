@@ -21,6 +21,7 @@ import {
   onAuthStateChanged,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  updatePassword,
   reload,
   FirebaseUser,
 } from '../services/firebase';
@@ -28,7 +29,7 @@ import {
   sendForgotPasswordEmailViaResend,
   sendVerifyAccountEmailViaResend,
 } from '../services/emailService';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { deleteField, doc, getDoc, setDoc, updateDoc } from 'firebase/firestore';
 
 export type RegisterInput = Omit<User, 'id' | 'joinedAt'> & {
   password: string;
@@ -545,6 +546,56 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!currentFb) {
       return { success: false, error: 'Faça login para alterar sua senha.' };
     }
+
+    const finalizeLocalState = () => {
+      if (user) {
+        const updated: User = {
+          ...user,
+          mustChangePassword: false,
+          passwordChangeRequestedAt: undefined,
+          passwordChangeRequestedBy: undefined,
+        };
+        storage.setCurrentUser(updated);
+        setUser(updated);
+      }
+    };
+
+    const completeViaClientSdk = async (): Promise<{ success: boolean; error?: string }> => {
+      try {
+        await updatePassword(currentFb, newPassword);
+        await updateDoc(doc(db, 'users', currentFb.uid), {
+          mustChangePassword: false,
+          passwordChangeRequestedAt: deleteField(),
+          passwordChangeRequestedBy: deleteField(),
+          passwordHash: deleteField(),
+        });
+        finalizeLocalState();
+        return { success: true };
+      } catch (clientErr) {
+        const code = (clientErr as { code?: string })?.code || '';
+        if (code === 'auth/requires-recent-login') {
+          return {
+            success: false,
+            error:
+              'Por segurança, saia da sua conta clicando em "Sair" e entre novamente com a senha atual para concluir a troca.',
+          };
+        }
+        if (code === 'auth/weak-password') {
+          return {
+            success: false,
+            error: 'A senha escolhida é muito fraca. Utilize uma senha mais segura.',
+          };
+        }
+        return {
+          success: false,
+          error:
+            clientErr instanceof Error && clientErr.message
+              ? clientErr.message
+              : 'Não foi possível concluir a alteração de senha.',
+        };
+      }
+    };
+
     try {
       const idToken = await currentFb.getIdToken();
       const response = await fetch('/api/auth/complete-password-change', {
@@ -556,47 +607,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         body: JSON.stringify({ newPassword, confirmPassword }),
       });
 
-      const data = (await response.json().catch(() => ({}))) as {
-        ok?: boolean;
-        error?: string;
-      };
-
-      if (!response.ok || !data.ok) {
-        return {
-          success: false,
-          error: data.error || 'Não foi possível concluir a alteração de senha.',
-        };
-      }
-
-      const accountEmail = (currentFb.email || user?.email || '').trim();
-      if (accountEmail) {
-        authActionInFlightRef.current = true;
+      const contentType = response.headers.get('content-type') || '';
+      const rawText = await response.text();
+      let data: { ok?: boolean; error?: string; code?: string } = {};
+      if (contentType.includes('application/json') || rawText.trim().startsWith('{')) {
         try {
-          await signInWithEmailAndPassword(auth, accountEmail, newPassword);
+          data = JSON.parse(rawText) as { ok?: boolean; error?: string; code?: string };
         } catch {
-          // Non-fatal: password and mustChangePassword flag are already updated on server
-        } finally {
-          authActionInFlightRef.current = false;
+          data = {};
         }
       }
 
-      if (user) {
-        const updated: User = {
-          ...user,
-          mustChangePassword: false,
-          passwordChangeRequestedAt: undefined,
-          passwordChangeRequestedBy: undefined,
-        };
-        storage.setCurrentUser(updated);
-        setUser(updated);
+      if (response.ok && data.ok) {
+        const accountEmail = (currentFb.email || user?.email || '').trim();
+        if (accountEmail) {
+          authActionInFlightRef.current = true;
+          try {
+            await signInWithEmailAndPassword(auth, accountEmail, newPassword);
+          } catch {
+            // Non-fatal: password and mustChangePassword flag are already updated on server
+          } finally {
+            authActionInFlightRef.current = false;
+          }
+        }
+        finalizeLocalState();
+        return { success: true };
       }
 
-      return { success: true };
-    } catch {
+      const isServerUnavailableOrStaticHost =
+        !contentType.includes('application/json') ||
+        response.status === 404 ||
+        response.status === 405 ||
+        response.status === 502 ||
+        response.status === 503 ||
+        data.code === 'FIREBASE_ADMIN_PERMISSION_REQUIRED';
+
+      if (isServerUnavailableOrStaticHost) {
+        return await completeViaClientSdk();
+      }
+
       return {
         success: false,
-        error: 'Falha de comunicação com o servidor ao atualizar a senha.',
+        error:
+          data.error ||
+          `Não foi possível concluir a alteração de senha (HTTP ${response.status}).`,
       };
+    } catch {
+      return await completeViaClientSdk();
     }
   };
 

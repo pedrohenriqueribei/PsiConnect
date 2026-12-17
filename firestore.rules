@@ -228,6 +228,17 @@ service cloud.firestore {
             && isValidAdminPasswordChangeUpdate(request.resource.data)
           )
           || (
+            isOwner(userId)
+            && resource.data.get('mustChangePassword', false) == true
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'mustChangePassword', 'passwordChangeRequestedAt', 'passwordChangeRequestedBy', 'passwordHash'
+            ])
+            && request.resource.data.mustChangePassword == false
+            && !('passwordChangeRequestedAt' in request.resource.data)
+            && !('passwordChangeRequestedBy' in request.resource.data)
+            && !('passwordHash' in request.resource.data)
+          )
+          || (
             isValidUserSchema(request.resource.data, userId)
             && request.resource.data.id == resource.data.id
             && request.resource.data.joinedAt == resource.data.joinedAt

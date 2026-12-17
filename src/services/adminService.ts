@@ -465,16 +465,39 @@ class AdminService {
       }),
     });
 
-    const data = (await res.json().catch(() => null)) as {
+    const contentType = res.headers.get('content-type') || '';
+    const rawText = await res.text();
+    let data: {
       ok?: boolean;
       error?: string;
       passwordChangeRequestedAt?: string;
       passwordChangeRequestedBy?: string;
-    } | null;
+    } | null = null;
+
+    if (contentType.includes('application/json') || rawText.trim().startsWith('{')) {
+      try {
+        data = JSON.parse(rawText) as {
+          ok?: boolean;
+          error?: string;
+          passwordChangeRequestedAt?: string;
+          passwordChangeRequestedBy?: string;
+        };
+      } catch {
+        data = null;
+      }
+    }
 
     if (!res.ok || !data?.ok) {
+      if (data?.error) {
+        throw new Error(data.error);
+      }
+      if (rawText.trim().startsWith('<')) {
+        throw new Error(
+          `A rota de servidor (/api/admin/set-temporary-password) retornou HTML (HTTP ${res.status}) em vez da API. Isso indica que o ambiente de produção atual está servindo apenas arquivos estáticos sem o servidor Node/Express ativo (ou precisa ser republicado com o backend). Utilize "Resetar Senha" ou publique com o servidor ativo.`
+        );
+      }
       throw new Error(
-        data?.error || 'Não foi possível definir a senha temporária do usuário.'
+        `Não foi possível definir a senha temporária do usuário (HTTP ${res.status}).`
       );
     }
 

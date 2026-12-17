@@ -516,6 +516,7 @@ async function startServer() {
 
     const adminAuth = getAuth(firebaseAdminApp);
     let uid: string;
+    let stage = 'verify-token';
     try {
       const decoded = await adminAuth.verifyIdToken(token);
       uid = decoded.uid;
@@ -528,6 +529,7 @@ async function startServer() {
     }
 
     try {
+      stage = 'db-read-user';
       const userRef = firebaseAdminDb.collection('users').doc(uid);
       let userSnap;
       try {
@@ -561,6 +563,7 @@ async function startServer() {
         return;
       }
 
+      stage = 'auth-update-password';
       try {
         await adminAuth.updateUser(uid, { password: newPassword });
       } catch (authErr) {
@@ -575,6 +578,7 @@ async function startServer() {
         throw authErr;
       }
 
+      stage = 'db-clear-flag';
       try {
         await userRef.update({
           mustChangePassword: false,
@@ -620,13 +624,15 @@ async function startServer() {
       }
       console.error(
         'Complete password change error:',
+        stage,
         code,
         getFirebaseErrorMessage(err)
       );
-      const safeCodeHint = code && /^[a-zA-Z0-9/_.-]{1,64}$/.test(code) ? ` (${code})` : '';
+      const safeHint =
+        code && /^[a-zA-Z0-9/_.-]{1,64}$/.test(code) ? `${code} @ ${stage}` : stage;
       res.status(500).json({
         ok: false,
-        error: `Não foi possível concluir a alteração de senha.${safeCodeHint}`,
+        error: `Não foi possível concluir a alteração de senha (${safeHint}).`,
       });
     }
   });
@@ -732,6 +738,7 @@ async function startServer() {
       return;
     }
 
+    let stage = 'db-read-target';
     try {
       let targetUserSnap;
       try {
@@ -752,7 +759,7 @@ async function startServer() {
           res.status(503).json({
             ok: false,
             code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
-            error: `Permissão IAM "Usuário do Cloud Datastore" (roles/datastore.user) pendente na conta de serviço de execução no projeto ${firebaseProjectId}.`,
+            error: `Permissão IAM "Usuário do Cloud Datastore" (roles/datastore.user) pendente na conta de serviço de execução (em produção, o app publicado pode usar uma conta de serviço diferente da pré-visualização) no projeto ${firebaseProjectId}.`,
           });
           return;
         }
@@ -781,6 +788,7 @@ async function startServer() {
         return;
       }
 
+      stage = 'auth-resolve-and-update';
       let resolvedAuthUid = targetUserId;
       try {
         let authUser = null;
@@ -861,6 +869,7 @@ async function startServer() {
         throw authErr;
       }
 
+      stage = 'db-set-flag';
       const now = new Date().toISOString().slice(0, 60);
       const requestedBy = callerUid.slice(0, 128);
 
@@ -959,13 +968,15 @@ async function startServer() {
       }
       console.error(
         'Admin set temporary password error:',
+        stage,
         code,
         getFirebaseErrorMessage(err)
       );
-      const safeCodeHint = code && /^[a-zA-Z0-9/_.-]{1,64}$/.test(code) ? ` (${code})` : '';
+      const safeHint =
+        code && /^[a-zA-Z0-9/_.-]{1,64}$/.test(code) ? `${code} @ ${stage}` : stage;
       res.status(500).json({
         ok: false,
-        error: `Não foi possível definir a senha temporária do usuário.${safeCodeHint}`,
+        error: `Não foi possível definir a senha temporária do usuário (${safeHint}).`,
       });
     }
   });
