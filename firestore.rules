@@ -137,7 +137,8 @@ service cloud.firestore {
         'city', 'state', 'defaultMeetingType', 'externalMeetingUrl',
         'patientProfile', 'professionalProfile', 'clinicUnitId', 'clinicUnit',
         'galleryPhotos', 'professionalReferences', 'onlineTools',
-        'customOnlineTools', 'inPersonLocation', 'joinedAt'
+        'customOnlineTools', 'inPersonLocation', 'mustChangePassword',
+        'passwordChangeRequestedAt', 'passwordChangeRequestedBy', 'joinedAt'
       ];
       return data.keys().hasAll(['id', 'name', 'email', 'role', 'joinedAt'])
         && data.keys().hasOnly(allowedKeys)
@@ -181,7 +182,10 @@ service cloud.firestore {
         && isSafeOptionalList(data, 'professionalReferences', 20)
         && isSafeOptionalList(data, 'onlineTools', 20)
         && isSafeOptionalList(data, 'customOnlineTools', 20)
-        && isSafeOptionalMap(data, 'inPersonLocation');
+        && isSafeOptionalMap(data, 'inPersonLocation')
+        && isSafeOptionalBool(data, 'mustChangePassword')
+        && isSafeOptionalString(data, 'passwordChangeRequestedAt', 60)
+        && isSafeOptionalString(data, 'passwordChangeRequestedBy', 128);
     }
 
     match /users/{userId} {
@@ -200,6 +204,9 @@ service cloud.firestore {
             && (!('verificationStatus' in request.resource.data) || request.resource.data.verificationStatus in ['none', 'pending'])
             && !('verifiedAt' in request.resource.data)
             && !('verifiedBy' in request.resource.data)
+            && (!('mustChangePassword' in request.resource.data) || request.resource.data.mustChangePassword == false)
+            && !('passwordChangeRequestedAt' in request.resource.data)
+            && !('passwordChangeRequestedBy' in request.resource.data)
           )
         );
 
@@ -231,6 +238,9 @@ service cloud.firestore {
               !('verifiedBy' in request.resource.data)
               || request.resource.data.verifiedBy == resource.data.get('verifiedBy', '')
             )
+            && request.resource.data.get('mustChangePassword', false) == resource.data.get('mustChangePassword', false)
+            && request.resource.data.get('passwordChangeRequestedAt', '') == resource.data.get('passwordChangeRequestedAt', '')
+            && request.resource.data.get('passwordChangeRequestedBy', '') == resource.data.get('passwordChangeRequestedBy', '')
           )
         );
 
@@ -1105,7 +1115,7 @@ service cloud.firestore {
         'create_contact_channel', 'update_contact_channel', 'delete_contact_channel',
         'restore_contact_channels',
         'delete_clinic_unit', 'delete_testimonial', 'grant_admin', 'revoke_admin',
-        'reset_user_password'
+        'reset_user_password', 'request_user_password_change'
       ];
       return data.keys().hasAll(['id', 'adminUid', 'adminEmail', 'action', 'details', 'createdAt'])
         && data.keys().hasOnly(allowedKeys)

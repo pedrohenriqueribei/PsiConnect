@@ -5,6 +5,7 @@ import express from 'express';
 import { Resend } from 'resend';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import {
   buildForgotPasswordEmail,
   buildVerifyAccountEmail,
@@ -13,27 +14,33 @@ import {
 
 interface FirebaseAppletConfig {
   projectId?: string;
+  firestoreDatabaseId?: string;
 }
 
-function loadFirebaseProjectId(): string | undefined {
+function loadFirebaseAppletConfig(): { projectId?: string; firestoreDatabaseId?: string } {
   try {
     const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(configPath)) return undefined;
+    if (!fs.existsSync(configPath)) return {};
     const raw = fs.readFileSync(configPath, 'utf8');
     const parsed = JSON.parse(raw) as FirebaseAppletConfig;
-    if (
-      parsed.projectId &&
-      parsed.projectId !== 'remixed-project-id'
-    ) {
-      return parsed.projectId;
-    }
+    const projectId =
+      parsed.projectId && parsed.projectId !== 'remixed-project-id'
+        ? parsed.projectId
+        : undefined;
+    const firestoreDatabaseId =
+      parsed.firestoreDatabaseId &&
+      parsed.firestoreDatabaseId !== '(default)' &&
+      parsed.firestoreDatabaseId !== 'remixed-firestore-database-id'
+        ? parsed.firestoreDatabaseId
+        : undefined;
+    return { projectId, firestoreDatabaseId };
   } catch {
     // Ignore missing or unreadable config during early setup
   }
-  return undefined;
+  return {};
 }
 
-const firebaseProjectId = loadFirebaseProjectId();
+const { projectId: firebaseProjectId, firestoreDatabaseId } = loadFirebaseAppletConfig();
 if (firebaseProjectId && !process.env.GOOGLE_CLOUD_QUOTA_PROJECT) {
   process.env.GOOGLE_CLOUD_QUOTA_PROJECT = firebaseProjectId;
 }
@@ -41,6 +48,11 @@ const firebaseAdminApp = firebaseProjectId
   ? getApps().length
     ? getApp()
     : initializeApp({ projectId: firebaseProjectId })
+  : null;
+const firebaseAdminDb = firebaseAdminApp
+  ? firestoreDatabaseId
+    ? getFirestore(firebaseAdminApp, firestoreDatabaseId)
+    : getFirestore(firebaseAdminApp)
   : null;
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -406,6 +418,153 @@ async function startServer() {
       res.status(500).json({
         ok: false,
         error: 'Erro interno ao processar o envio do e-mail.',
+      });
+    }
+  });
+
+  app.post('/api/auth/complete-password-change', async (req, res) => {
+    if (!firebaseAdminApp || !firebaseAdminDb) {
+      res.status(503).json({
+        ok: false,
+        error: 'Configuração do projeto Firebase ausente no servidor.',
+      });
+      return;
+    }
+
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      res.status(401).json({
+        ok: false,
+        error: 'Autenticação necessária para alterar a senha.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as { newPassword?: unknown; confirmPassword?: unknown };
+    const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+    const confirmPassword =
+      typeof body.confirmPassword === 'string' ? body.confirmPassword : '';
+
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({
+        ok: false,
+        error: 'A nova senha deve ter entre 6 e 128 caracteres.',
+      });
+      return;
+    }
+
+    if (newPassword !== confirmPassword) {
+      res.status(400).json({
+        ok: false,
+        error: 'As senhas digitadas não coincidem.',
+      });
+      return;
+    }
+
+    const adminAuth = getAuth(firebaseAdminApp);
+    let uid: string;
+    try {
+      const decoded = await adminAuth.verifyIdToken(token);
+      uid = decoded.uid;
+    } catch {
+      res.status(401).json({
+        ok: false,
+        error: 'Sessão inválida ou expirada. Faça login novamente.',
+      });
+      return;
+    }
+
+    try {
+      const userRef = firebaseAdminDb.collection('users').doc(uid);
+      let userSnap;
+      try {
+        userSnap = await userRef.get();
+      } catch (dbErr) {
+        if (isFirebasePermissionError(dbErr)) {
+          res.status(503).json({
+            ok: false,
+            code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
+            error: `Permissão IAM "Usuário do Cloud Datastore" (roles/datastore.user) pendente na conta de serviço de execução no projeto ${firebaseProjectId}.`,
+          });
+          return;
+        }
+        throw dbErr;
+      }
+
+      if (!userSnap.exists) {
+        res.status(404).json({
+          ok: false,
+          error: 'Cadastro do usuário não encontrado.',
+        });
+        return;
+      }
+
+      const userData = userSnap.data() as { mustChangePassword?: unknown } | undefined;
+      if (userData?.mustChangePassword !== true) {
+        res.status(403).json({
+          ok: false,
+          error: 'Não há solicitação ativa de alteração obrigatória de senha para esta conta.',
+        });
+        return;
+      }
+
+      try {
+        await adminAuth.updateUser(uid, { password: newPassword });
+      } catch (authErr) {
+        if (isFirebasePermissionError(authErr)) {
+          res.status(503).json({
+            ok: false,
+            code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
+            error: `Permissão IAM "Administrador do Firebase Authentication" (roles/firebaseauth.admin) pendente na conta de serviço de execução no projeto ${firebaseProjectId}.`,
+          });
+          return;
+        }
+        throw authErr;
+      }
+
+      try {
+        await userRef.update({
+          mustChangePassword: false,
+          passwordChangeRequestedAt: FieldValue.delete(),
+          passwordChangeRequestedBy: FieldValue.delete(),
+        });
+      } catch (dbUpdateErr) {
+        if (isFirebasePermissionError(dbUpdateErr)) {
+          res.status(503).json({
+            ok: false,
+            code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
+            error: `Permissão IAM "Usuário do Cloud Datastore" (roles/datastore.user) pendente na conta de serviço de execução no projeto ${firebaseProjectId}.`,
+          });
+          return;
+        }
+        throw dbUpdateErr;
+      }
+
+      res.json({ ok: true });
+    } catch (err) {
+      const code = getFirebaseErrorCode(err);
+      if (code === 'auth/weak-password') {
+        res.status(400).json({
+          ok: false,
+          error: 'A senha escolhida é muito fraca. Utilize uma senha mais segura.',
+        });
+        return;
+      }
+      if (code === 'auth/user-not-found') {
+        res.status(404).json({
+          ok: false,
+          error: 'Conta de autenticação não encontrada.',
+        });
+        return;
+      }
+      console.error(
+        'Complete password change error:',
+        err instanceof Error ? err.message : err
+      );
+      res.status(500).json({
+        ok: false,
+        error: 'Não foi possível concluir a alteração de senha.',
       });
     }
   });

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Search, X, UserCheck, KeyRound, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Search, X, UserCheck, KeyRound, Lock, CheckCircle2, AlertCircle } from 'lucide-react';
 import {
   User,
   isProfessionalRole,
@@ -28,12 +28,14 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [confirmResetPassword, setConfirmResetPassword] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
+  const [changePasswordBusy, setChangePasswordBusy] = useState(false);
   const [resetFeedback, setResetFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const openInspector = (u: User) => {
     setSelectedUser(u);
     setConfirmResetPassword(false);
     setResetBusy(false);
+    setChangePasswordBusy(false);
     setResetFeedback(null);
   };
 
@@ -41,6 +43,7 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
     setSelectedUser(null);
     setConfirmResetPassword(false);
     setResetBusy(false);
+    setChangePasswordBusy(false);
     setResetFeedback(null);
   };
 
@@ -65,6 +68,38 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
       });
     } finally {
       setResetBusy(false);
+    }
+  };
+
+  const handleRequestPasswordChange = async () => {
+    if (!selectedUser) return;
+    setChangePasswordBusy(true);
+    setConfirmResetPassword(false);
+    setResetFeedback(null);
+    try {
+      const updatedUser = await adminService.requestUserPasswordChange(
+        selectedUser,
+        adminUid,
+        adminEmail
+      );
+      setSelectedUser(updatedUser);
+      setResetFeedback({
+        type: 'success',
+        msg: `Mudança de senha obrigatória ativada para ${selectedUser.name}. Se o usuário estiver conectado, será redirecionado imediatamente; caso contrário, no próximo login.`,
+      });
+      if (onRefresh) {
+        void onRefresh();
+      }
+    } catch (err) {
+      setResetFeedback({
+        type: 'error',
+        msg:
+          err instanceof Error
+            ? err.message
+            : 'Erro ao solicitar alteração obrigatória de senha.',
+      });
+    } finally {
+      setChangePasswordBusy(false);
     }
   };
 
@@ -135,6 +170,53 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
       return { text: 'Recusado', color: 'text-rose-700 dark:text-rose-400' };
     }
     return { text: 'Conta padrão', color: 'text-slate-500 dark:text-slate-400' };
+  };
+
+  const formatMaritalStatus = (status?: string): string => {
+    switch (status) {
+      case 'single':
+        return 'Solteiro(a)';
+      case 'married':
+        return 'Casado(a)';
+      case 'stable_union':
+        return 'União estável';
+      case 'divorced':
+        return 'Divorciado(a)';
+      case 'widowed':
+        return 'Viúvo(a)';
+      default:
+        return status || 'Não informado';
+    }
+  };
+
+  const formatGenderPreference = (pref?: string): string => {
+    switch (pref) {
+      case 'female':
+        return 'Feminino';
+      case 'male':
+        return 'Masculino';
+      case 'no_preference':
+        return 'Sem preferência';
+      default:
+        return pref || 'Não informado';
+    }
+  };
+
+  const formatCareCategory = (cat?: string): string => {
+    if (cat === 'biblical') return 'Aconselhamento Bíblico';
+    if (cat === 'therapy') return 'Terapia';
+    if (cat === 'both') return 'Terapia e Aconselhamento Bíblico';
+    return cat || 'Não informado';
+  };
+
+  const isSafeHttpUrl = (url?: string): boolean => {
+    if (!url) return false;
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
   };
 
   return (
@@ -234,8 +316,22 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
                       key={u.id}
                       className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                     >
-                      <td className="py-3 px-4">
-                        <p className="font-semibold text-slate-900 dark:text-white">{u.name}</p>
+                      <td
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openInspector(u)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            openInspector(u);
+                          }
+                        }}
+                        title="Clique para exibir todas as informações do usuário"
+                        className="py-3 px-4 cursor-pointer hover:bg-sky-50/70 dark:hover:bg-sky-950/30 transition-colors group focus:outline-hidden focus:ring-2 focus:ring-inset focus:ring-sky-600"
+                      >
+                        <p className="font-semibold text-slate-900 dark:text-white group-hover:text-sky-700 dark:group-hover:text-sky-400 group-hover:underline">
+                          {u.name}
+                        </p>
                         <p className="text-slate-500 dark:text-slate-400">{u.email}</p>
                       </td>
                       <td className="py-3 px-4">
@@ -286,59 +382,492 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
             if (e.target === e.currentTarget) closeInspector();
           }}
         >
-          <div className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xl">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  {selectedUser.name}
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{selectedUser.email}</p>
+          <div className="w-full max-w-2xl max-h-[90vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xl flex flex-col">
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                {isSafeHttpUrl(selectedUser.avatar) ? (
+                  <img
+                    src={selectedUser.avatar}
+                    alt={selectedUser.name}
+                    referrerPolicy="no-referrer"
+                    className="w-10 h-10 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded-full bg-slate-900 dark:bg-sky-700 text-white font-bold text-sm flex items-center justify-center shrink-0">
+                    {(selectedUser.name || selectedUser.email || 'U').charAt(0).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                    {selectedUser.name}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {selectedUser.email}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
                 onClick={closeInspector}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                aria-label="Fechar detalhes do usuário"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-5 space-y-3 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400 block">UID</span>
-                  <span className="font-mono text-slate-900 dark:text-white break-all">{selectedUser.id}</span>
-                </div>
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400 block">Categoria</span>
-                  <span className="font-semibold text-slate-900 dark:text-white">
-                    {describeAccountRole(selectedUser)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400 block">E-mail verificado</span>
-                  <span className="text-slate-900 dark:text-white">
-                    {selectedUser.emailVerified ? 'Sim' : 'Pendente'}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 dark:text-slate-400 block">Cadastro</span>
-                  <span className="font-mono text-slate-900 dark:text-white">
-                    {new Date(selectedUser.joinedAt).toLocaleString('pt-BR')}
-                  </span>
+
+            <div className="p-5 space-y-4 text-xs overflow-y-auto">
+              {/* Identificação & Conta */}
+              <div className="space-y-2.5">
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Identificação e Conta
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5">
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">UID</span>
+                    <span className="font-mono text-slate-900 dark:text-white break-all">{selectedUser.id}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Categoria / Papel</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {describeAccountRole(selectedUser)}{' '}
+                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        ({selectedUser.role})
+                      </span>
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">E-mail verificado</span>
+                    <span className="font-medium text-slate-900 dark:text-white">
+                      {selectedUser.emailVerified ? 'Sim' : 'Pendente'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Status de homologação</span>
+                    <span className={`font-semibold ${describeVerification(selectedUser).color}`}>
+                      {describeVerification(selectedUser).text}
+                      {selectedUser.verificationStatus ? ` (${selectedUser.verificationStatus})` : ''}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Cadastro</span>
+                    <span className="font-mono text-slate-900 dark:text-white">
+                      {new Date(selectedUser.joinedAt).toLocaleString('pt-BR')}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Admin</span>
+                    <span className="text-slate-900 dark:text-white">
+                      {selectedUser.isAdmin ? 'Sim' : 'Não'}
+                    </span>
+                  </div>
+                  {selectedUser.requestedRole && (
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">Papel solicitado</span>
+                      <span className="font-mono text-slate-900 dark:text-white">{selectedUser.requestedRole}</span>
+                    </div>
+                  )}
+                  {selectedUser.verifiedAt && (
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">Homologado em</span>
+                      <span className="font-mono text-slate-900 dark:text-white">
+                        {new Date(selectedUser.verifiedAt).toLocaleString('pt-BR')}
+                      </span>
+                    </div>
+                  )}
+                  {selectedUser.verifiedBy && (
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">Homologado por</span>
+                      <span className="font-mono text-slate-900 dark:text-white break-all">
+                        {selectedUser.verifiedBy}
+                      </span>
+                    </div>
+                  )}
+                  {selectedUser.verificationRejectionReason && (
+                    <div className="sm:col-span-2">
+                      <span className="text-slate-500 dark:text-slate-400 block">Motivo da recusa</span>
+                      <span className="text-rose-700 dark:text-rose-400 font-medium">
+                        {selectedUser.verificationRejectionReason}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
-              {(selectedUser.crp || selectedUser.registrationNumber || selectedUser.ministryOrChurch) && (
-                <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <span className="text-slate-500 dark:text-slate-400 block">Credencial / Ministério</span>
-                  <span className="font-mono text-slate-900 dark:text-white">
-                    {selectedUser.crp || selectedUser.registrationNumber || selectedUser.ministryOrChurch}
-                  </span>
+
+              {/* Contato & Localidade */}
+              <div className="space-y-2.5">
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Contato e Localização
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5">
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Telefone</span>
+                    <span className="text-slate-900 dark:text-white">{selectedUser.phone || 'Não informado'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400 block">Cidade / UF</span>
+                    <span className="text-slate-900 dark:text-white">
+                      {selectedUser.city
+                        ? `${selectedUser.city}${selectedUser.state ? `/${selectedUser.state}` : ''}`
+                        : selectedUser.state || 'Não informado'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Dados Profissionais e Atendimento */}
+              {(isProfessionalRole(selectedUser.role) ||
+                selectedUser.professionalType ||
+                selectedUser.careCategory ||
+                selectedUser.crp ||
+                selectedUser.registrationNumber ||
+                selectedUser.ministryOrChurch ||
+                selectedUser.bio ||
+                selectedUser.hourlyRate !== undefined ||
+                selectedUser.sessionDuration !== undefined ||
+                selectedUser.approaches?.length ||
+                selectedUser.formations?.length ||
+                selectedUser.specializations?.length ||
+                selectedUser.clinicalTags?.length ||
+                selectedUser.inPersonLocation ||
+                selectedUser.clinicUnit ||
+                selectedUser.clinicUnitId) && (
+                <div className="space-y-2.5">
+                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Dados Profissionais e Atendimento
+                  </h4>
+                  <div className="space-y-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {selectedUser.professionalType && (
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Tipo profissional</span>
+                          <span className="text-slate-900 dark:text-white">
+                            {PROFESSIONAL_TYPES_CONFIG[selectedUser.professionalType]?.label ||
+                              selectedUser.professionalType}
+                          </span>
+                        </div>
+                      )}
+                      {selectedUser.careCategory && (
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Categoria de cuidado</span>
+                          <span className="text-slate-900 dark:text-white">
+                            {formatCareCategory(selectedUser.careCategory)}
+                          </span>
+                        </div>
+                      )}
+                      {selectedUser.crp && (
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">CRP</span>
+                          <span className="font-mono text-slate-900 dark:text-white">{selectedUser.crp}</span>
+                        </div>
+                      )}
+                      {selectedUser.registrationNumber && (
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Registro profissional</span>
+                          <span className="font-mono text-slate-900 dark:text-white">
+                            {selectedUser.registrationNumber}
+                          </span>
+                        </div>
+                      )}
+                      {selectedUser.ministryOrChurch && (
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Ministério / Igreja</span>
+                          <span className="text-slate-900 dark:text-white">{selectedUser.ministryOrChurch}</span>
+                        </div>
+                      )}
+                      {selectedUser.hourlyRate !== undefined && (
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Valor da sessão</span>
+                          <span className="font-mono text-slate-900 dark:text-white">
+                            {selectedUser.hourlyRate.toLocaleString('pt-BR', {
+                              style: 'currency',
+                              currency: 'BRL',
+                            })}
+                          </span>
+                        </div>
+                      )}
+                      {selectedUser.sessionDuration !== undefined && (
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Duração da sessão</span>
+                          <span className="text-slate-900 dark:text-white">{selectedUser.sessionDuration} min</span>
+                        </div>
+                      )}
+                      {typeof selectedUser.isAcceptingNewPatients === 'boolean' && (
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Novos pacientes</span>
+                          <span className="text-slate-900 dark:text-white">
+                            {selectedUser.isAcceptingNewPatients ? 'Aceitando novos pacientes' : 'Agenda fechada'}
+                          </span>
+                        </div>
+                      )}
+                      {selectedUser.defaultMeetingType && (
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Sala padrão</span>
+                          <span className="text-slate-900 dark:text-white">
+                            {selectedUser.defaultMeetingType === 'external'
+                              ? 'Link externo'
+                              : 'Sala virtual nativa PsiConnect'}
+                          </span>
+                        </div>
+                      )}
+                      {selectedUser.externalMeetingUrl && (
+                        <div className="sm:col-span-2">
+                          <span className="text-slate-500 dark:text-slate-400 block">URL de atendimento externo</span>
+                          {isSafeHttpUrl(selectedUser.externalMeetingUrl) ? (
+                            <a
+                              href={selectedUser.externalMeetingUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-sky-700 dark:text-sky-400 underline break-all"
+                            >
+                              {selectedUser.externalMeetingUrl}
+                            </a>
+                          ) : (
+                            <span className="font-mono text-slate-900 dark:text-white break-all">
+                              {selectedUser.externalMeetingUrl}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      {(selectedUser.clinicUnit?.tradeName ||
+                        selectedUser.clinicUnit?.legalName ||
+                        selectedUser.clinicUnitId) && (
+                        <div className="sm:col-span-2">
+                          <span className="text-slate-500 dark:text-slate-400 block">Unidade / Clínica vinculada</span>
+                          <span className="text-slate-900 dark:text-white">
+                            {selectedUser.clinicUnit?.tradeName ||
+                              selectedUser.clinicUnit?.legalName ||
+                              selectedUser.clinicUnitId}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {selectedUser.approaches && selectedUser.approaches.length > 0 && (
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block mb-1">Abordagens</span>
+                        <p className="text-slate-900 dark:text-white">{selectedUser.approaches.join(', ')}</p>
+                      </div>
+                    )}
+                    {selectedUser.formations && selectedUser.formations.length > 0 && (
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block mb-1">Formações</span>
+                        <p className="text-slate-900 dark:text-white">{selectedUser.formations.join(', ')}</p>
+                      </div>
+                    )}
+                    {selectedUser.specializations && selectedUser.specializations.length > 0 && (
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block mb-1">Especializações</span>
+                        <p className="text-slate-900 dark:text-white">{selectedUser.specializations.join(', ')}</p>
+                      </div>
+                    )}
+                    {selectedUser.clinicalTags && selectedUser.clinicalTags.length > 0 && (
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block mb-1">Áreas de experiência clínica</span>
+                        <p className="text-slate-900 dark:text-white">{selectedUser.clinicalTags.join(', ')}</p>
+                      </div>
+                    )}
+                    {((selectedUser.onlineTools && selectedUser.onlineTools.length > 0) ||
+                      (selectedUser.customOnlineTools && selectedUser.customOnlineTools.length > 0)) && (
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block mb-1">Recursos de atendimento online</span>
+                        <p className="text-slate-900 dark:text-white">
+                          {[...(selectedUser.onlineTools || []), ...(selectedUser.customOnlineTools || [])].join(', ')}
+                        </p>
+                      </div>
+                    )}
+                    {selectedUser.inPersonLocation && (
+                      <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
+                        <span className="text-slate-500 dark:text-slate-400 block mb-1">Atendimento presencial</span>
+                        <p className="text-slate-900 dark:text-white">
+                          {selectedUser.inPersonLocation.enabled ? 'Ativo' : 'Desativado'}
+                          {selectedUser.inPersonLocation.placeName ? ` — ${selectedUser.inPersonLocation.placeName}` : ''}
+                        </p>
+                        {(selectedUser.inPersonLocation.street || selectedUser.inPersonLocation.city) && (
+                          <p className="text-slate-600 dark:text-slate-300 mt-0.5">
+                            {[
+                              selectedUser.inPersonLocation.street,
+                              selectedUser.inPersonLocation.number,
+                              selectedUser.inPersonLocation.complement,
+                              selectedUser.inPersonLocation.neighborhood,
+                              selectedUser.inPersonLocation.city &&
+                                `${selectedUser.inPersonLocation.city}${selectedUser.inPersonLocation.state ? `/${selectedUser.inPersonLocation.state}` : ''}`,
+                              selectedUser.inPersonLocation.zipCode,
+                            ]
+                              .filter(Boolean)
+                              .join(', ')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {selectedUser.professionalReferences && selectedUser.professionalReferences.length > 0 && (
+                      <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
+                        <span className="text-slate-500 dark:text-slate-400 block mb-1">
+                          Referências profissionais ({selectedUser.professionalReferences.length})
+                        </span>
+                        <ul className="space-y-1 text-slate-900 dark:text-white">
+                          {selectedUser.professionalReferences.map(ref => (
+                            <li key={ref.id}>
+                              {ref.name} — {ref.roleOrTitle}
+                              {ref.institutionOrCrp ? ` (${ref.institutionOrCrp})` : ''}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {selectedUser.galleryPhotos && selectedUser.galleryPhotos.length > 0 && (
+                      <div>
+                        <span className="text-slate-500 dark:text-slate-400 block">Fotos de galeria</span>
+                        <span className="text-slate-900 dark:text-white">
+                          {selectedUser.galleryPhotos.length} foto(s) cadastrada(s)
+                        </span>
+                      </div>
+                    )}
+                    {selectedUser.bio && (
+                      <div className="pt-2 border-t border-slate-200 dark:border-slate-700">
+                        <span className="text-slate-500 dark:text-slate-400 block mb-1">Biografia</span>
+                        <p className="text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                          {selectedUser.bio}
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
-              {selectedUser.bio && (
-                <div className="pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <span className="text-slate-500 dark:text-slate-400 block mb-1">Biografia</span>
-                  <p className="text-slate-700 dark:text-slate-300 leading-relaxed">{selectedUser.bio}</p>
+
+              {/* Perfil de Matching (Paciente / Profissional) */}
+              {(selectedUser.patientProfile || selectedUser.professionalProfile) && (
+                <div className="space-y-2.5">
+                  <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Perfil de Afinidade e Matching
+                  </h4>
+                  <div className="space-y-3 bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-lg p-3.5">
+                    {selectedUser.patientProfile && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Faixa etária</span>
+                          <span className="text-slate-900 dark:text-white">
+                            {selectedUser.patientProfile.ageGroup}
+                            {selectedUser.patientProfile.approximateAge
+                              ? ` (${selectedUser.patientProfile.approximateAge} anos)`
+                              : ''}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Estado civil</span>
+                          <span className="text-slate-900 dark:text-white">
+                            {formatMaritalStatus(selectedUser.patientProfile.maritalStatus)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Filhos</span>
+                          <span className="text-slate-900 dark:text-white">
+                            {selectedUser.patientProfile.hasChildren ? 'Sim' : 'Não'}
+                            {selectedUser.patientProfile.childrenDetails
+                              ? ` — ${selectedUser.patientProfile.childrenDetails}`
+                              : ''}
+                          </span>
+                        </div>
+                        {selectedUser.patientProfile.preferredCareCategory && (
+                          <div>
+                            <span className="text-slate-500 dark:text-slate-400 block">Preferência de cuidado</span>
+                            <span className="text-slate-900 dark:text-white">
+                              {formatCareCategory(selectedUser.patientProfile.preferredCareCategory)}
+                            </span>
+                          </div>
+                        )}
+                        {selectedUser.patientProfile.preferredGender && (
+                          <div>
+                            <span className="text-slate-500 dark:text-slate-400 block">Preferência de gênero</span>
+                            <span className="text-slate-900 dark:text-white">
+                              {formatGenderPreference(selectedUser.patientProfile.preferredGender)}
+                            </span>
+                          </div>
+                        )}
+                        {selectedUser.patientProfile.reasonsForCare?.length > 0 && (
+                          <div className="sm:col-span-2">
+                            <span className="text-slate-500 dark:text-slate-400 block">Motivos da busca</span>
+                            <span className="text-slate-900 dark:text-white">
+                              {selectedUser.patientProfile.reasonsForCare.join(', ')}
+                            </span>
+                          </div>
+                        )}
+                        {selectedUser.patientProfile.personalNote && (
+                          <div className="sm:col-span-2">
+                            <span className="text-slate-500 dark:text-slate-400 block">Relato pessoal</span>
+                            <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                              {selectedUser.patientProfile.personalNote}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {selectedUser.professionalProfile && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <span className="text-slate-500 dark:text-slate-400 block">Faixa etária</span>
+                          <span className="text-slate-900 dark:text-white">
+                            {selectedUser.professionalProfile.ageGroup}
+                            {selectedUser.professionalProfile.approximateAge
+                              ? ` (${selectedUser.professionalProfile.approximateAge} anos)`
+                              : ''}
+                          </span>
+                        </div>
+                        {selectedUser.professionalProfile.maritalStatus && (
+                          <div>
+                            <span className="text-slate-500 dark:text-slate-400 block">Estado civil</span>
+                            <span className="text-slate-900 dark:text-white">
+                              {formatMaritalStatus(selectedUser.professionalProfile.maritalStatus)}
+                            </span>
+                          </div>
+                        )}
+                        {typeof selectedUser.professionalProfile.yearsOfExperience === 'number' && (
+                          <div>
+                            <span className="text-slate-500 dark:text-slate-400 block">Anos de experiência</span>
+                            <span className="text-slate-900 dark:text-white">
+                              {selectedUser.professionalProfile.yearsOfExperience} ano(s)
+                            </span>
+                          </div>
+                        )}
+                        {typeof selectedUser.professionalProfile.hasChildren === 'boolean' && (
+                          <div>
+                            <span className="text-slate-500 dark:text-slate-400 block">Filhos</span>
+                            <span className="text-slate-900 dark:text-white">
+                              {selectedUser.professionalProfile.hasChildren ? 'Sim' : 'Não'}
+                            </span>
+                          </div>
+                        )}
+                        {selectedUser.professionalProfile.affinityTags?.length > 0 && (
+                          <div className="sm:col-span-2">
+                            <span className="text-slate-500 dark:text-slate-400 block">Tags de afinidade</span>
+                            <span className="text-slate-900 dark:text-white">
+                              {selectedUser.professionalProfile.affinityTags.join(', ')}
+                            </span>
+                          </div>
+                        )}
+                        {selectedUser.professionalProfile.preferredPatientAgeGroups &&
+                          selectedUser.professionalProfile.preferredPatientAgeGroups.length > 0 && (
+                            <div className="sm:col-span-2">
+                              <span className="text-slate-500 dark:text-slate-400 block">
+                                Faixas etárias de atendimento
+                              </span>
+                              <span className="text-slate-900 dark:text-white">
+                                {selectedUser.professionalProfile.preferredPatientAgeGroups.join(', ')}
+                              </span>
+                            </div>
+                          )}
+                        {selectedUser.professionalProfile.welcomeIntro && (
+                          <div className="sm:col-span-2">
+                            <span className="text-slate-500 dark:text-slate-400 block">Mensagem de boas-vindas</span>
+                            <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                              {selectedUser.professionalProfile.welcomeIntro}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -387,22 +916,40 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
                     </div>
                   </div>
                 ) : (
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-slate-500 dark:text-slate-400">
-                      Acesso e segurança da conta
-                    </span>
-                    <button
-                      type="button"
-                      disabled={resetBusy || !selectedUser.email}
-                      onClick={() => {
-                        setResetFeedback(null);
-                        setConfirmResetPassword(true);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-xs font-semibold text-amber-800 dark:text-amber-300 transition-colors disabled:opacity-50 cursor-pointer"
-                    >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      <span>Resetar Senha</span>
-                    </button>
+                  <div className="flex items-center justify-between gap-3 flex-wrap">
+                    <div className="space-y-0.5">
+                      <span className="text-slate-500 dark:text-slate-400 block">
+                        Acesso e segurança da conta
+                      </span>
+                      {selectedUser.mustChangePassword && (
+                        <span className="inline-block text-[11px] font-semibold text-sky-700 dark:text-sky-400">
+                          Alteração de senha obrigatória pendente
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap justify-end">
+                      <button
+                        type="button"
+                        disabled={resetBusy || changePasswordBusy || !selectedUser.email}
+                        onClick={() => {
+                          setResetFeedback(null);
+                          setConfirmResetPassword(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-xs font-semibold text-amber-800 dark:text-amber-300 transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        <span>Resetar Senha</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resetBusy || changePasswordBusy}
+                        onClick={() => void handleRequestPasswordChange()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-xs font-semibold text-sky-800 dark:text-sky-300 transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>{changePasswordBusy ? 'Redirecionando...' : 'Mudar senha'}</span>
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

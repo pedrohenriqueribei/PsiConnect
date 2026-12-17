@@ -45,6 +45,10 @@ interface AuthContextType {
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string; user?: User }>;
   register: (data: RegisterInput) => Promise<{ success: boolean; error?: string; user?: User }>;
   sendPasswordReset: (email: string) => Promise<{ success: boolean; error?: string }>;
+  completeRequiredPasswordChange: (
+    newPassword: string,
+    confirmPassword: string
+  ) => Promise<{ success: boolean; error?: string }>;
   resendVerificationEmail: () => Promise<{ success: boolean; error?: string }>;
   refreshEmailVerification: () => Promise<boolean>;
   signInWithGoogle: (preferredRole?: UserRole) => Promise<{ success: boolean; error?: string; user?: User }>;
@@ -533,6 +537,69 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const completeRequiredPasswordChange = async (
+    newPassword: string,
+    confirmPassword: string
+  ): Promise<{ success: boolean; error?: string }> => {
+    const currentFb = auth.currentUser;
+    if (!currentFb) {
+      return { success: false, error: 'Faça login para alterar sua senha.' };
+    }
+    try {
+      const idToken = await currentFb.getIdToken();
+      const response = await fetch('/api/auth/complete-password-change', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ newPassword, confirmPassword }),
+      });
+
+      const data = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+      };
+
+      if (!response.ok || !data.ok) {
+        return {
+          success: false,
+          error: data.error || 'Não foi possível concluir a alteração de senha.',
+        };
+      }
+
+      const accountEmail = (currentFb.email || user?.email || '').trim();
+      if (accountEmail) {
+        authActionInFlightRef.current = true;
+        try {
+          await signInWithEmailAndPassword(auth, accountEmail, newPassword);
+        } catch {
+          // Non-fatal: password and mustChangePassword flag are already updated on server
+        } finally {
+          authActionInFlightRef.current = false;
+        }
+      }
+
+      if (user) {
+        const updated: User = {
+          ...user,
+          mustChangePassword: false,
+          passwordChangeRequestedAt: undefined,
+          passwordChangeRequestedBy: undefined,
+        };
+        storage.setCurrentUser(updated);
+        setUser(updated);
+      }
+
+      return { success: true };
+    } catch {
+      return {
+        success: false,
+        error: 'Falha de comunicação com o servidor ao atualizar a senha.',
+      };
+    }
+  };
+
   const resendVerificationEmail = async (): Promise<{ success: boolean; error?: string }> => {
     if (!auth.currentUser) {
       return { success: false, error: 'Faça login para reenviar o e-mail de verificação.' };
@@ -615,6 +682,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     delete safeUpdate.verificationStatus;
     delete safeUpdate.verifiedAt;
     delete safeUpdate.verifiedBy;
+    delete safeUpdate.mustChangePassword;
+    delete safeUpdate.passwordChangeRequestedAt;
+    delete safeUpdate.passwordChangeRequestedBy;
 
     const updated: User = { ...user, ...safeUpdate };
     storage.updateUser(updated);
@@ -681,6 +751,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         login,
         register,
         sendPasswordReset,
+        completeRequiredPasswordChange,
         resendVerificationEmail,
         refreshEmailVerification,
         signInWithGoogle,

@@ -55,6 +55,9 @@ const LoginPage = lazy(() =>
 const AdminPortal = lazy(() =>
   import('./components/admin/AdminPortal').then(m => ({ default: m.AdminPortal }))
 );
+const ChangePasswordPage = lazy(() =>
+  import('./components/ChangePasswordPage').then(m => ({ default: m.ChangePasswordPage }))
+);
 
 const isAdminPathname = (pathname: string): boolean => {
   const clean = pathname.replace(/\/+$/, '').toLowerCase() || '/';
@@ -106,6 +109,7 @@ const PROF_TABS = new Set([
   'clinic-unit',
   'public-profile',
   'contact',
+  'change-password',
 ]);
 
 const PATIENT_TABS = new Set([
@@ -117,6 +121,7 @@ const PATIENT_TABS = new Set([
   'profile',
   'public-profile',
   'contact',
+  'change-password',
 ]);
 
 const PUBLIC_TABS = new Set(['home', 'catalog', 'contact', 'public-profile', 'login']);
@@ -175,8 +180,15 @@ const resolveTabForAuthState = (
   currentUser: User | null
 ): string => {
   if (currentUser) {
+    if (
+      currentUser.mustChangePassword &&
+      !isAdminRole(currentUser.role) &&
+      !currentUser.isAdmin
+    ) {
+      return 'change-password';
+    }
     const prof = isProfessionalRole(currentUser.role);
-    if (tab === 'home' || tab === 'login') {
+    if (tab === 'home' || tab === 'login' || tab === 'change-password') {
       return getDefaultDashboardTab(prof);
     }
     if (prof && !PROF_TABS.has(tab)) {
@@ -288,6 +300,9 @@ const resolveTabFromPathname = (
     case '/fale-conosco':
       mapped = 'contact';
       break;
+    case '/mudar-senha':
+      mapped = 'change-password';
+      break;
     default:
       mapped = 'home';
       break;
@@ -348,6 +363,8 @@ const getPathForTab = (
       return '/unidade-clinica';
     case 'contact':
       return '/contato';
+    case 'change-password':
+      return '/mudar-senha';
     default:
       return currentUser ? '/painel' : '/';
   }
@@ -356,6 +373,9 @@ const getPathForTab = (
 const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig }) => {
   const { user, role, emailVerified, resendVerificationEmail, refreshEmailVerification } = useAuth();
   const isProf = isProfessionalRole(role);
+  const mustChangePassword = Boolean(
+    user && !isAdminRole(user.role) && !user.isAdmin && user.mustChangePassword
+  );
   const [verifyBannerMsg, setVerifyBannerMsg] = useState<string | null>(null);
   const [verifyBannerLoading, setVerifyBannerLoading] = useState(false);
   const [emailVerifiedToast, setEmailVerifiedToast] = useState<{
@@ -552,6 +572,16 @@ const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig 
   };
 
   const handleAuthSuccessReturn = (loggedUser: User) => {
+    if (
+      loggedUser.mustChangePassword &&
+      !isAdminRole(loggedUser.role) &&
+      !loggedUser.isAdmin
+    ) {
+      savePendingRedirect(null);
+      handleNavigateTab('change-password', loggedUser);
+      return;
+    }
+
     const activeRedirect = pendingAuthRedirect || readAuthRedirectFromLocationOrStorage();
     savePendingRedirect(null);
 
@@ -618,6 +648,17 @@ const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig 
       );
     }
   }, [user, activeTab, publicProfileId]);
+
+  React.useEffect(() => {
+    if (mustChangePassword) {
+      setActiveRoomAppointment(null);
+      setAuthModalOpen(false);
+      setPatientMatchingModalOpen(false);
+      setSelectedArticle(null);
+      setSharedFormToFill(null);
+      setPublicClinicModal(null);
+    }
+  }, [mustChangePassword]);
 
   // Sync browser Back/Forward navigation
   React.useEffect(() => {
@@ -700,7 +741,7 @@ const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig 
   };
 
   // If in an active video consultation
-  if (activeRoomAppointment) {
+  if (activeRoomAppointment && !mustChangePassword) {
     return (
       <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-xs text-slate-500">Conectando à sala segura...</div>}>
         <VirtualRoom
@@ -863,7 +904,11 @@ const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig 
         )}
 
         <Suspense fallback={<div className="min-h-[45vh] flex items-center justify-center text-xs text-slate-500">Carregando módulo...</div>}>
-          {activeTab === 'login' && !user ? (
+          {mustChangePassword && user ? (
+            <ChangePasswordPage
+              onCompleted={() => handleNavigateTab(getDefaultDashboardTab(isProf))}
+            />
+          ) : activeTab === 'login' && !user ? (
             <LoginPage
               redirectContext={pendingAuthRedirect}
               initialMode={loginPageMode}

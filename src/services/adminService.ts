@@ -406,6 +406,40 @@ class AdminService {
     });
   }
 
+  async requestUserPasswordChange(
+    targetUser: User,
+    adminUid: string,
+    adminEmail: string
+  ): Promise<User> {
+    const now = new Date().toISOString().slice(0, 60);
+    const requestedBy = adminUid.slice(0, 128);
+    try {
+      await updateDoc(doc(db, 'users', targetUser.id), {
+        mustChangePassword: true,
+        passwordChangeRequestedAt: now,
+        passwordChangeRequestedBy: requestedBy,
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${targetUser.id}`);
+    }
+
+    await this.recordAuditLog({
+      adminUid,
+      adminEmail,
+      action: 'request_user_password_change',
+      targetId: targetUser.id,
+      targetLabel: `${targetUser.name} (${targetUser.email})`,
+      details: `Ativou redirecionamento obrigatório para mudança de senha de ${targetUser.email}.`,
+    });
+
+    return {
+      ...targetUser,
+      mustChangePassword: true,
+      passwordChangeRequestedAt: now,
+      passwordChangeRequestedBy: requestedBy,
+    };
+  }
+
   // --- Support / Contact Inquiries ---
   async fetchContactInquiries(maxItems = 200): Promise<ContactInquiry[]> {
     try {

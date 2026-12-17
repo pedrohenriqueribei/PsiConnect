@@ -46,6 +46,7 @@ const AUDIT_ACTION_LABELS: Record<AdminAuditLog['action'], string> = {
   grant_admin: 'Admin autorizado',
   revoke_admin: 'Admin revogado',
   reset_user_password: 'Redefinição de senha enviada',
+  request_user_password_change: 'Alteração de senha obrigatória ativada',
 };
 
 const INQUIRY_STATUS_LABELS: Record<ContactInquiry['status'], { label: string; color: string }> = {

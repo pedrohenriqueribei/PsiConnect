@@ -59,6 +59,9 @@
         "onlineTools": { "type": "array" },
         "customOnlineTools": { "type": "array" },
         "inPersonLocation": { "type": "object" },
+        "mustChangePassword": { "type": "boolean" },
+        "passwordChangeRequestedAt": { "type": "string", "maxLength": 60 },
+        "passwordChangeRequestedBy": { "type": "string", "maxLength": 128 },
         "joinedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "email", "role", "joinedAt"]
@@ -524,7 +527,8 @@
             "delete_testimonial",
             "grant_admin",
             "revoke_admin",
-            "reset_user_password"
+            "reset_user_password",
+            "request_user_password_change"
           ]
         },
         "targetId": { "type": "string", "maxLength": 128 },

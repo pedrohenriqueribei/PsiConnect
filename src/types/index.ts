@@ -427,6 +427,9 @@ export interface User {
   onlineTools?: string[];
   customOnlineTools?: string[];
   inPersonLocation?: InPersonLocation;
+  mustChangePassword?: boolean;
+  passwordChangeRequestedAt?: string;
+  passwordChangeRequestedBy?: string;
   joinedAt: string;
 }
 
