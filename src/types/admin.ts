@@ -105,7 +105,8 @@ export type AdminAuditAction =
   | 'grant_admin'
   | 'revoke_admin'
   | 'reset_user_password'
-  | 'request_user_password_change';
+  | 'request_user_password_change'
+  | 'set_temporary_password';
 
 export interface AdminAuditLog {
   id: string;

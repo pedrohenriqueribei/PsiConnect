@@ -569,6 +569,292 @@ async function startServer() {
     }
   });
 
+  app.post('/api/admin/set-temporary-password', async (req, res) => {
+    if (!firebaseAdminApp || !firebaseAdminDb) {
+      res.status(503).json({
+        ok: false,
+        error: 'Configuração do projeto Firebase ausente no servidor.',
+      });
+      return;
+    }
+
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (!token) {
+      res.status(401).json({
+        ok: false,
+        error: 'Autenticação administrativa necessária.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      targetUserId?: unknown;
+      temporaryPassword?: unknown;
+    };
+    const targetUserId =
+      typeof body.targetUserId === 'string' ? body.targetUserId.trim() : '';
+    const temporaryPassword =
+      typeof body.temporaryPassword === 'string' ? body.temporaryPassword : '';
+
+    if (
+      !targetUserId ||
+      targetUserId.length > 200 ||
+      !/^[a-zA-Z0-9_.-]+$/.test(targetUserId)
+    ) {
+      res.status(400).json({
+        ok: false,
+        error: 'Identificador de usuário inválido.',
+      });
+      return;
+    }
+
+    if (temporaryPassword.length < 6 || temporaryPassword.length > 128) {
+      res.status(400).json({
+        ok: false,
+        error: 'A senha temporária deve ter entre 6 e 128 caracteres.',
+      });
+      return;
+    }
+
+    const adminAuth = getAuth(firebaseAdminApp);
+    let callerUid = '';
+    let callerEmail = '';
+    let callerEmailVerified = false;
+    try {
+      const decoded = await adminAuth.verifyIdToken(token);
+      callerUid = decoded.uid;
+      callerEmail = typeof decoded.email === 'string' ? decoded.email.toLowerCase() : '';
+      callerEmailVerified = decoded.email_verified === true;
+    } catch {
+      res.status(401).json({
+        ok: false,
+        error: 'Sessão inválida ou expirada. Faça login novamente.',
+      });
+      return;
+    }
+
+    const isBootstrapAdmin =
+      callerEmailVerified && callerEmail === 'psiconnect.plataforma@gmail.com';
+    if (!isBootstrapAdmin) {
+      try {
+        const callerAdminSnap = await firebaseAdminDb
+          .collection('admins')
+          .doc(callerUid)
+          .get();
+        if (!callerAdminSnap.exists) {
+          res.status(403).json({
+            ok: false,
+            error: 'Acesso restrito a administradores autenticados.',
+          });
+          return;
+        }
+      } catch (dbErr) {
+        if (isFirebasePermissionError(dbErr)) {
+          res.status(503).json({
+            ok: false,
+            code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
+            error: `Permissão IAM "Usuário do Cloud Datastore" (roles/datastore.user) pendente na conta de serviço de execução no projeto ${firebaseProjectId}.`,
+          });
+          return;
+        }
+        throw dbErr;
+      }
+    }
+
+    if (targetUserId === callerUid) {
+      res.status(403).json({
+        ok: false,
+        error: 'Não é permitido definir senha temporária para sua própria conta administrativa.',
+      });
+      return;
+    }
+
+    try {
+      let targetUserSnap;
+      try {
+        const targetAdminSnap = await firebaseAdminDb
+          .collection('admins')
+          .doc(targetUserId)
+          .get();
+        if (targetAdminSnap.exists) {
+          res.status(403).json({
+            ok: false,
+            error: 'Contas administrativas não podem ser alteradas por esta ação.',
+          });
+          return;
+        }
+        targetUserSnap = await firebaseAdminDb.collection('users').doc(targetUserId).get();
+      } catch (dbErr) {
+        if (isFirebasePermissionError(dbErr)) {
+          res.status(503).json({
+            ok: false,
+            code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
+            error: `Permissão IAM "Usuário do Cloud Datastore" (roles/datastore.user) pendente na conta de serviço de execução no projeto ${firebaseProjectId}.`,
+          });
+          return;
+        }
+        throw dbErr;
+      }
+
+      if (!targetUserSnap.exists) {
+        res.status(404).json({
+          ok: false,
+          error: 'Cadastro do usuário não encontrado no banco de dados.',
+        });
+        return;
+      }
+
+      const rawUserData = targetUserSnap.data() as Record<string, unknown> | undefined;
+      const targetEmail =
+        typeof rawUserData?.email === 'string' ? rawUserData.email.trim().toLowerCase() : '';
+      const targetName =
+        typeof rawUserData?.name === 'string' ? rawUserData.name.trim().slice(0, 120) : '';
+
+      if (rawUserData?.isAdmin === true || rawUserData?.role === 'admin') {
+        res.status(403).json({
+          ok: false,
+          error: 'Contas administrativas não podem ser alteradas por esta ação.',
+        });
+        return;
+      }
+
+      let resolvedAuthUid = targetUserId;
+      try {
+        let authUser = null;
+        try {
+          authUser = await adminAuth.getUser(targetUserId);
+        } catch (getByIdErr) {
+          if (getFirebaseErrorCode(getByIdErr) !== 'auth/user-not-found') {
+            throw getByIdErr;
+          }
+          if (targetEmail && EMAIL_REGEX.test(targetEmail)) {
+            try {
+              authUser = await adminAuth.getUserByEmail(targetEmail);
+            } catch (getByEmailErr) {
+              if (getFirebaseErrorCode(getByEmailErr) !== 'auth/user-not-found') {
+                throw getByEmailErr;
+              }
+            }
+          }
+        }
+
+        if (authUser) {
+          if (authUser.uid === callerUid) {
+            res.status(403).json({
+              ok: false,
+              error: 'Não é permitido definir senha temporária para sua própria conta administrativa.',
+            });
+            return;
+          }
+          resolvedAuthUid = authUser.uid;
+          await adminAuth.updateUser(authUser.uid, { password: temporaryPassword });
+        } else if (targetEmail && EMAIL_REGEX.test(targetEmail)) {
+          await adminAuth.createUser({
+            uid: targetUserId,
+            email: targetEmail,
+            password: temporaryPassword,
+            ...(targetName ? { displayName: targetName } : {}),
+            emailVerified: rawUserData?.emailVerified === true,
+          });
+          resolvedAuthUid = targetUserId;
+        } else {
+          res.status(400).json({
+            ok: false,
+            error: 'O usuário não possui um e-mail válido cadastrado para criação de senha.',
+          });
+          return;
+        }
+      } catch (authErr) {
+        if (isFirebasePermissionError(authErr)) {
+          res.status(503).json({
+            ok: false,
+            code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
+            error: `Permissão IAM "Administrador do Firebase Authentication" (roles/firebaseauth.admin) pendente na conta de serviço de execução no projeto ${firebaseProjectId}.`,
+          });
+          return;
+        }
+        throw authErr;
+      }
+
+      const now = new Date().toISOString().slice(0, 60);
+      const requestedBy = callerUid.slice(0, 128);
+
+      try {
+        await firebaseAdminDb.collection('users').doc(targetUserId).update({
+          mustChangePassword: true,
+          passwordChangeRequestedAt: now,
+          passwordChangeRequestedBy: requestedBy,
+          passwordHash: FieldValue.delete(),
+        });
+
+        if (resolvedAuthUid !== targetUserId) {
+          const authDocRef = firebaseAdminDb.collection('users').doc(resolvedAuthUid);
+          const authDocSnap = await authDocRef.get();
+          if (authDocSnap.exists) {
+            await authDocRef.update({
+              mustChangePassword: true,
+              passwordChangeRequestedAt: now,
+              passwordChangeRequestedBy: requestedBy,
+              passwordHash: FieldValue.delete(),
+            });
+          } else if (rawUserData) {
+            const migratedData = { ...rawUserData };
+            delete migratedData.passwordHash;
+            await authDocRef.set({
+              ...migratedData,
+              id: resolvedAuthUid,
+              mustChangePassword: true,
+              passwordChangeRequestedAt: now,
+              passwordChangeRequestedBy: requestedBy,
+            });
+          }
+        }
+      } catch (dbUpdateErr) {
+        if (isFirebasePermissionError(dbUpdateErr)) {
+          res.status(503).json({
+            ok: false,
+            code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
+            error: `Permissão IAM "Usuário do Cloud Datastore" (roles/datastore.user) pendente na conta de serviço de execução no projeto ${firebaseProjectId}.`,
+          });
+          return;
+        }
+        throw dbUpdateErr;
+      }
+
+      res.json({
+        ok: true,
+        mustChangePassword: true,
+        passwordChangeRequestedAt: now,
+        passwordChangeRequestedBy: requestedBy,
+      });
+    } catch (err) {
+      const code = getFirebaseErrorCode(err);
+      if (code === 'auth/weak-password') {
+        res.status(400).json({
+          ok: false,
+          error: 'A senha temporária é muito fraca. Utilize pelo menos 6 caracteres.',
+        });
+        return;
+      }
+      if (code === 'auth/invalid-email') {
+        res.status(400).json({
+          ok: false,
+          error: 'O e-mail cadastrado para este usuário é inválido.',
+        });
+        return;
+      }
+      console.error(
+        'Admin set temporary password error:',
+        err instanceof Error ? err.message : err
+      );
+      res.status(500).json({
+        ok: false,
+        error: 'Não foi possível definir a senha temporária do usuário.',
+      });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     app.get('/api/email-preview', (req, res) => {
       const templateType =

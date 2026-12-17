@@ -1,5 +1,18 @@
 import React, { useMemo, useState } from 'react';
-import { Search, X, UserCheck, KeyRound, Lock, CheckCircle2, AlertCircle } from 'lucide-react';
+import {
+  Search,
+  X,
+  UserCheck,
+  KeyRound,
+  Lock,
+  CheckCircle2,
+  AlertCircle,
+  Eye,
+  EyeOff,
+  RefreshCw,
+  Copy,
+  Check,
+} from 'lucide-react';
 import {
   User,
   isProfessionalRole,
@@ -17,6 +30,17 @@ interface AdminUsersDirectorySectionProps {
 
 type DirectoryFilter = 'all' | 'patients' | 'professionals' | 'pending' | 'rejected';
 
+function createRandomTempPassword(length = 10): string {
+  const charset = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < length; i += 1) {
+    out += charset[bytes[i] % charset.length];
+  }
+  return out;
+}
+
 export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProps> = ({
   adminUid,
   adminEmail,
@@ -29,6 +53,12 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
   const [confirmResetPassword, setConfirmResetPassword] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [changePasswordBusy, setChangePasswordBusy] = useState(false);
+  const [showTempPasswordForm, setShowTempPasswordForm] = useState(false);
+  const [tempPasswordInput, setTempPasswordInput] = useState('');
+  const [showTempPasswordValue, setShowTempPasswordValue] = useState(false);
+  const [tempPasswordBusy, setTempPasswordBusy] = useState(false);
+  const [lastSetTempPassword, setLastSetTempPassword] = useState<string | null>(null);
+  const [copiedTempPassword, setCopiedTempPassword] = useState(false);
   const [resetFeedback, setResetFeedback] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const openInspector = (u: User) => {
@@ -36,6 +66,12 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
     setConfirmResetPassword(false);
     setResetBusy(false);
     setChangePasswordBusy(false);
+    setShowTempPasswordForm(false);
+    setTempPasswordInput('');
+    setShowTempPasswordValue(false);
+    setTempPasswordBusy(false);
+    setLastSetTempPassword(null);
+    setCopiedTempPassword(false);
     setResetFeedback(null);
   };
 
@@ -44,6 +80,12 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
     setConfirmResetPassword(false);
     setResetBusy(false);
     setChangePasswordBusy(false);
+    setShowTempPasswordForm(false);
+    setTempPasswordInput('');
+    setShowTempPasswordValue(false);
+    setTempPasswordBusy(false);
+    setLastSetTempPassword(null);
+    setCopiedTempPassword(false);
     setResetFeedback(null);
   };
 
@@ -51,6 +93,7 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
     if (!selectedUser) return;
     setResetBusy(true);
     setResetFeedback(null);
+    setLastSetTempPassword(null);
     try {
       await adminService.sendUserPasswordReset(selectedUser, adminUid, adminEmail);
       setConfirmResetPassword(false);
@@ -75,6 +118,8 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
     if (!selectedUser) return;
     setChangePasswordBusy(true);
     setConfirmResetPassword(false);
+    setShowTempPasswordForm(false);
+    setLastSetTempPassword(null);
     setResetFeedback(null);
     try {
       const updatedUser = await adminService.requestUserPasswordChange(
@@ -100,6 +145,64 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
       });
     } finally {
       setChangePasswordBusy(false);
+    }
+  };
+
+  const handleSetTemporaryPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedUser) return;
+    if (tempPasswordInput.length < 6 || tempPasswordInput.length > 128) {
+      setResetFeedback({
+        type: 'error',
+        msg: 'A senha temporária deve ter entre 6 e 128 caracteres.',
+      });
+      return;
+    }
+
+    setTempPasswordBusy(true);
+    setResetFeedback(null);
+    setLastSetTempPassword(null);
+    setCopiedTempPassword(false);
+    try {
+      const updatedUser = await adminService.setUserTemporaryPassword(
+        selectedUser,
+        tempPasswordInput,
+        adminUid,
+        adminEmail
+      );
+      const definedValue = tempPasswordInput;
+      setSelectedUser(updatedUser);
+      setShowTempPasswordForm(false);
+      setTempPasswordInput('');
+      setLastSetTempPassword(definedValue);
+      setResetFeedback({
+        type: 'success',
+        msg: `Senha temporária definida para ${selectedUser.email}. Ao entrar com ela, o usuário será redirecionado automaticamente para definir uma nova senha.`,
+      });
+      if (onRefresh) {
+        void onRefresh();
+      }
+    } catch (err) {
+      setResetFeedback({
+        type: 'error',
+        msg:
+          err instanceof Error
+            ? err.message
+            : 'Erro ao definir senha temporária para o usuário.',
+      });
+    } finally {
+      setTempPasswordBusy(false);
+    }
+  };
+
+  const handleCopyTempPassword = async () => {
+    if (!lastSetTempPassword) return;
+    try {
+      await navigator.clipboard.writeText(lastSetTempPassword);
+      setCopiedTempPassword(true);
+      window.setTimeout(() => setCopiedTempPassword(false), 2500);
+    } catch {
+      // Clipboard access denied by browser permissions
     }
   };
 
@@ -874,18 +977,44 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
                 {resetFeedback && (
                   <div
-                    className={`p-3 rounded-lg border text-xs font-medium flex items-center gap-2 ${
+                    className={`p-3 rounded-lg border text-xs font-medium space-y-2 ${
                       resetFeedback.type === 'success'
                         ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
                         : 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
                     }`}
                   >
-                    {resetFeedback.type === 'success' ? (
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                    ) : (
-                      <AlertCircle className="w-4 h-4 shrink-0" />
+                    <div className="flex items-start gap-2">
+                      {resetFeedback.type === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      )}
+                      <span>{resetFeedback.msg}</span>
+                    </div>
+                    {lastSetTempPassword && resetFeedback.type === 'success' && (
+                      <div className="flex items-center justify-between gap-2 bg-white/80 dark:bg-slate-900/70 border border-emerald-200 dark:border-emerald-800 rounded-md px-2.5 py-1.5">
+                        <div className="text-[11px] font-mono text-slate-900 dark:text-white break-all">
+                          Senha temporária: <strong className="select-all">{lastSetTempPassword}</strong>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyTempPassword()}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-[11px] font-semibold text-white shrink-0 cursor-pointer"
+                        >
+                          {copiedTempPassword ? (
+                            <>
+                              <Check className="w-3 h-3" />
+                              <span>Copiada</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copiar</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
                     )}
-                    <span>{resetFeedback.msg}</span>
                   </div>
                 )}
 
@@ -915,6 +1044,80 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
                       </button>
                     </div>
                   </div>
+                ) : showTempPasswordForm ? (
+                  <form
+                    onSubmit={e => void handleSetTemporaryPassword(e)}
+                    className="p-3 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 space-y-2.5"
+                  >
+                    <div className="space-y-1">
+                      <p className="text-indigo-950 dark:text-indigo-100 font-semibold text-xs">
+                        Definir senha temporária para {selectedUser.name}
+                      </p>
+                      <p className="text-[11px] text-indigo-800 dark:text-indigo-300 leading-relaxed">
+                        O usuário poderá entrar usando esta senha temporária e será redirecionado imediatamente para escolher uma nova senha.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="relative flex-1">
+                        <input
+                          type={showTempPasswordValue ? 'text' : 'password'}
+                          required
+                          minLength={6}
+                          maxLength={128}
+                          autoComplete="new-password"
+                          value={tempPasswordInput}
+                          onChange={e => setTempPasswordInput(e.target.value)}
+                          placeholder="Mínimo 6 caracteres"
+                          className="w-full pl-3 pr-9 py-1.5 text-xs bg-white dark:bg-slate-900 border border-indigo-300 dark:border-indigo-700 rounded-lg text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-indigo-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowTempPasswordValue(v => !v)}
+                          className="absolute right-2 top-1.5 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5 cursor-pointer"
+                          aria-label={showTempPasswordValue ? 'Ocultar senha temporária' : 'Mostrar senha temporária'}
+                        >
+                          {showTempPasswordValue ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={tempPasswordBusy}
+                        onClick={() => {
+                          setTempPasswordInput(createRandomTempPassword(10));
+                          setShowTempPasswordValue(true);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-white dark:bg-slate-800 text-xs font-medium text-indigo-800 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 disabled:opacity-50 cursor-pointer shrink-0"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>Gerar</span>
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={tempPasswordBusy}
+                        onClick={() => {
+                          setShowTempPasswordForm(false);
+                          setTempPasswordInput('');
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={tempPasswordBusy || tempPasswordInput.length < 6}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        <span>{tempPasswordBusy ? 'Salvando...' : 'Confirmar Senha Temporária'}</span>
+                      </button>
+                    </div>
+                  </form>
                 ) : (
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div className="space-y-0.5">
@@ -930,9 +1133,10 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
                     <div className="flex items-center gap-2 flex-wrap justify-end">
                       <button
                         type="button"
-                        disabled={resetBusy || changePasswordBusy || !selectedUser.email}
+                        disabled={resetBusy || changePasswordBusy || tempPasswordBusy || !selectedUser.email}
                         onClick={() => {
                           setResetFeedback(null);
+                          setLastSetTempPassword(null);
                           setConfirmResetPassword(true);
                         }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-xs font-semibold text-amber-800 dark:text-amber-300 transition-colors disabled:opacity-50 cursor-pointer"
@@ -942,12 +1146,27 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
                       </button>
                       <button
                         type="button"
-                        disabled={resetBusy || changePasswordBusy}
+                        disabled={resetBusy || changePasswordBusy || tempPasswordBusy}
                         onClick={() => void handleRequestPasswordChange()}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-300 dark:border-sky-700 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 dark:hover:bg-sky-900/50 text-xs font-semibold text-sky-800 dark:text-sky-300 transition-colors disabled:opacity-50 cursor-pointer"
                       >
                         <Lock className="w-3.5 h-3.5" />
                         <span>{changePasswordBusy ? 'Redirecionando...' : 'Mudar senha'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resetBusy || changePasswordBusy || tempPasswordBusy || !selectedUser.email}
+                        onClick={() => {
+                          setResetFeedback(null);
+                          setLastSetTempPassword(null);
+                          setTempPasswordInput(createRandomTempPassword(10));
+                          setShowTempPasswordValue(true);
+                          setShowTempPasswordForm(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-xs font-semibold text-indigo-800 dark:text-indigo-300 transition-colors disabled:opacity-50 cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                        <span>Senha temporária</span>
                       </button>
                     </div>
                   </div>

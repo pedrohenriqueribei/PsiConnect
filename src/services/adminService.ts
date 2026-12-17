@@ -441,6 +441,69 @@ class AdminService {
     };
   }
 
+  async setUserTemporaryPassword(
+    targetUser: User,
+    temporaryPassword: string,
+    adminUid: string,
+    adminEmail: string
+  ): Promise<User> {
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      throw new Error('Sessão administrativa expirada. Faça login novamente.');
+    }
+
+    const token = await currentUser.getIdToken();
+    const res = await fetch('/api/admin/set-temporary-password', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        targetUserId: targetUser.id,
+        temporaryPassword,
+      }),
+    });
+
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      error?: string;
+      passwordChangeRequestedAt?: string;
+      passwordChangeRequestedBy?: string;
+    } | null;
+
+    if (!res.ok || !data?.ok) {
+      throw new Error(
+        data?.error || 'Não foi possível definir a senha temporária do usuário.'
+      );
+    }
+
+    const now =
+      typeof data.passwordChangeRequestedAt === 'string'
+        ? data.passwordChangeRequestedAt
+        : new Date().toISOString().slice(0, 60);
+    const requestedBy =
+      typeof data.passwordChangeRequestedBy === 'string'
+        ? data.passwordChangeRequestedBy
+        : adminUid.slice(0, 128);
+
+    await this.recordAuditLog({
+      adminUid,
+      adminEmail,
+      action: 'set_temporary_password',
+      targetId: targetUser.id,
+      targetLabel: `${targetUser.name} (${targetUser.email})`,
+      details: `Definiu uma senha temporária para ${targetUser.email} com troca obrigatória no próximo acesso.`,
+    });
+
+    return {
+      ...targetUser,
+      mustChangePassword: true,
+      passwordChangeRequestedAt: now,
+      passwordChangeRequestedBy: requestedBy,
+    };
+  }
+
   // --- Support / Contact Inquiries ---
   async fetchContactInquiries(maxItems = 200): Promise<ContactInquiry[]> {
     try {
