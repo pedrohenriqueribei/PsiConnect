@@ -434,7 +434,7 @@
     },
     "ContactInquiry": {
       "title": "ContactInquiry",
-      "description": "Support contact inquiry submitted via Fale Conosco",
+      "description": "Support contact inquiry submitted via Fale Conosco (/contato)",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -445,6 +445,9 @@
         "message": { "type": "string", "minLength": 1, "maxLength": 3000 },
         "protocol": { "type": "string", "maxLength": 30 },
         "status": { "type": "string", "enum": ["pending", "in_progress", "reviewed", "resolved"] },
+        "source": { "type": "string", "maxLength": 60 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderRole": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string" },
         "firestoreTimestamp": { "type": "string" },
         "reviewedAt": { "type": "string" },
@@ -452,6 +455,26 @@
         "adminNotes": { "type": "string", "maxLength": 2000 }
       },
       "required": ["id", "name", "email", "subject", "message", "protocol", "status", "createdAt"]
+    },
+    "ContactChannel": {
+      "title": "ContactChannel",
+      "description": "Public contact details and communication channels displayed on /contato and managed in /admin",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "type": { "type": "string", "enum": ["email", "whatsapp", "phone", "hours", "location", "link"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "value": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "actionUrl": { "type": "string", "maxLength": 500 },
+        "badgeText": { "type": "string", "maxLength": 40 },
+        "isActive": { "type": "boolean" },
+        "displayOrder": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "maxLength": 60 },
+        "updatedBy": { "type": "string", "maxLength": 150 }
+      },
+      "required": ["id", "type", "title", "value", "isActive", "displayOrder", "createdAt", "updatedAt"]
     },
     "PlatformConfig": {
       "title": "PlatformConfig",
@@ -470,6 +493,7 @@
         "maintenanceBannerEnabled": { "type": "boolean" },
         "maintenanceBannerMessage": { "type": "string", "maxLength": 500 },
         "emailTemplates": { "type": "object", "description": "Editable default email subject and body templates for password reset and platform notifications" },
+        "contactChannelsInitialized": { "type": "boolean" },
         "updatedAt": { "type": "string" },
         "updatedBy": { "type": "string", "maxLength": 150 }
       },
@@ -492,6 +516,10 @@
             "update_platform_config",
             "update_contact_inquiry",
             "delete_contact_inquiry",
+            "create_contact_channel",
+            "update_contact_channel",
+            "delete_contact_channel",
+            "restore_contact_channels",
             "delete_clinic_unit",
             "delete_testimonial",
             "grant_admin",
@@ -587,6 +615,10 @@
     "/contactInquiries/{inquiryId}": {
       "schema": "ContactInquiry",
       "description": "Contact inquiries submitted via Fale Conosco"
+    },
+    "/contactChannels/{channelId}": {
+      "schema": "ContactChannel",
+      "description": "Public contact channels and details rendered on /contato"
     },
     "/platformConfig/{configId}": {
       "schema": "PlatformConfig",

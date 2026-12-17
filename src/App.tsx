@@ -32,6 +32,7 @@ import type { AuthRedirectContext } from './components/LoginPage';
 import { storage } from './services/storage';
 import { adminService } from './services/adminService';
 import { auth, applyActionCode } from './services/firebase';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 
 const PsychologistDashboard = lazy(() =>
   import('./components/PsychologistDashboard').then(m => ({ default: m.PsychologistDashboard }))
@@ -924,6 +925,7 @@ const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig 
             <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 pb-12">
               <ContactUs
                 isStandalonePage={true}
+                supportEmail={platformConfig.supportEmail || undefined}
                 onNavigateHome={() => handleNavigateTab(user ? getDefaultDashboardTab(isProf) : 'home')}
               />
             </div>
@@ -1190,19 +1192,21 @@ const AppRouter: React.FC = () => {
 
   if (adminRouteActive || isAuthenticatedAdmin) {
     return (
-      <Suspense
-        fallback={
-          <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 flex items-center justify-center text-xs">
-            Carregando ambiente administrativo...
-          </div>
-        }
-      >
-        <AdminPortal
-          activeSection={adminSection}
-          onNavigateSection={handleNavigateAdminSection}
-          onExitToProduction={handleExitToProduction}
-        />
-      </Suspense>
+      <ErrorBoundary onReset={() => window.location.reload()}>
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 flex items-center justify-center text-xs">
+              Carregando ambiente administrativo...
+            </div>
+          }
+        >
+          <AdminPortal
+            activeSection={adminSection}
+            onNavigateSection={handleNavigateAdminSection}
+            onExitToProduction={handleExitToProduction}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 

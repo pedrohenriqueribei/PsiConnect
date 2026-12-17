@@ -12,7 +12,13 @@ import {
   User,
   isProfessionalRole,
 } from '../types';
-import { ContactInquiry } from '../types/contact';
+import {
+  ContactChannel,
+  ContactChannelInput,
+  ContactInquiry,
+  buildDefaultContactChannels,
+  isSafeActionUrl,
+} from '../types/contact';
 import { ClinicUnit } from '../types/clinicUnit';
 import { PatientTestimonial } from '../types';
 import { db, auth, sendPasswordResetEmail, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
@@ -24,10 +30,13 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   setDoc,
+  Unsubscribe,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 
 const PLATFORM_CONFIG_DOC = doc(db, 'platformConfig', 'global');
@@ -88,18 +97,36 @@ class AdminService {
     adminUid: string,
     adminEmail: string
   ): Promise<PlatformConfig> {
+    const existingSnap = await getDoc(PLATFORM_CONFIG_DOC).catch(() => null);
+    const existingInitialized = existingSnap?.exists()
+      ? Boolean((existingSnap.data() as Partial<PlatformConfig>).contactChannelsInitialized)
+      : false;
+
     const payload: PlatformConfig = stripUndefinedDeep({
       ...config,
       platformName: (config.platformName || DEFAULT_PLATFORM_CONFIG.platformName).trim().slice(0, 80),
       supportEmail: (config.supportEmail || DEFAULT_PLATFORM_CONFIG.supportEmail).trim().slice(0, 150),
       maintenanceBannerMessage: (config.maintenanceBannerMessage || '').slice(0, 500),
       emailTemplates: normalizeEmailTemplates(config.emailTemplates),
+      contactChannelsInitialized:
+        config.contactChannelsInitialized ?? existingInitialized,
       id: 'global',
       updatedAt: new Date().toISOString(),
       updatedBy: (adminEmail || adminUid).slice(0, 150),
     });
     try {
       await setDoc(PLATFORM_CONFIG_DOC, payload, { merge: true });
+      // Sync default email contact channel if it exists in Firestore
+      const defaultEmailDocRef = doc(db, 'contactChannels', 'ch_default_email');
+      const defaultEmailSnap = await getDoc(defaultEmailDocRef).catch(() => null);
+      if (defaultEmailSnap?.exists()) {
+        await updateDoc(defaultEmailDocRef, {
+          value: payload.supportEmail.slice(0, 200),
+          actionUrl: `mailto:${payload.supportEmail}`.slice(0, 500),
+          updatedAt: payload.updatedAt.slice(0, 60),
+          updatedBy: payload.updatedBy.slice(0, 150),
+        }).catch(() => {});
+      }
       await this.recordAuditLog({
         adminUid,
         adminEmail,
@@ -380,17 +407,55 @@ class AdminService {
   }
 
   // --- Support / Contact Inquiries ---
-  async fetchContactInquiries(): Promise<ContactInquiry[]> {
+  async fetchContactInquiries(maxItems = 200): Promise<ContactInquiry[]> {
     try {
-      const snap = await getDocs(collection(db, 'contactInquiries'));
-      const list = snap.docs.map(d => ({
+      const q = query(
+        collection(db, 'contactInquiries'),
+        orderBy('createdAt', 'desc'),
+        limit(maxItems)
+      );
+      const snap = await getDocs(q);
+      return snap.docs.map(d => ({
         ...(d.data() as ContactInquiry),
         firestoreDocId: d.id,
       }));
-      return list.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, 'contactInquiries');
     }
+  }
+
+  subscribeContactInquiries(
+    onData: (inquiries: ContactInquiry[]) => void,
+    onError?: (err: Error) => void,
+    maxItems = 200
+  ): Unsubscribe {
+    if (!auth.currentUser) {
+      return () => {};
+    }
+    const q = query(
+      collection(db, 'contactInquiries'),
+      orderBy('createdAt', 'desc'),
+      limit(maxItems)
+    );
+    return onSnapshot(
+      q,
+      snap => {
+        const list = snap.docs.map(d => ({
+          ...(d.data() as ContactInquiry),
+          firestoreDocId: d.id,
+        }));
+        onData(list);
+      },
+      err => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'contactInquiries');
+        } catch (wrappedErr) {
+          if (onError) {
+            onError(wrappedErr instanceof Error ? wrappedErr : new Error(String(wrappedErr)));
+          }
+        }
+      }
+    );
   }
 
   async updateContactInquiryStatus(
@@ -402,12 +467,13 @@ class AdminService {
     adminNotes?: string
   ): Promise<void> {
     try {
-      await updateDoc(doc(db, 'contactInquiries', inquiryDocId), {
+      const payload = stripUndefinedDeep({
         status,
-        reviewedAt: new Date().toISOString(),
-        reviewedBy: adminEmail || adminUid,
-        ...(adminNotes !== undefined ? { adminNotes: adminNotes.trim() } : {}),
+        reviewedAt: new Date().toISOString().slice(0, 60),
+        reviewedBy: (adminEmail || adminUid).slice(0, 150),
+        ...(adminNotes !== undefined ? { adminNotes: adminNotes.trim().slice(0, 2000) } : {}),
       });
+      await updateDoc(doc(db, 'contactInquiries', inquiryDocId), payload);
       await this.recordAuditLog({
         adminUid,
         adminEmail,
@@ -439,6 +505,339 @@ class AdminService {
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `contactInquiries/${inquiryDocId}`);
+    }
+  }
+
+  // --- Public Contact Channels (/contato) ---
+  private buildContactChannelDoc(
+    id: string,
+    input: ContactChannelInput,
+    createdAt: string,
+    updatedAt: string,
+    adminUid: string,
+    adminEmail: string
+  ): ContactChannel {
+    const cleanTitle = input.title.trim().slice(0, 80);
+    const cleanValue = input.value.trim().slice(0, 200);
+    if (!cleanTitle || !cleanValue) {
+      throw new Error('Título e informação principal do canal são obrigatórios.');
+    }
+    const rawUrl = (input.actionUrl || '').trim().slice(0, 500);
+    if (rawUrl && !isSafeActionUrl(rawUrl)) {
+      throw new Error('O link de ação deve iniciar com https://, http://, mailto: ou tel:.');
+    }
+    const orderNum = Number.isFinite(input.displayOrder)
+      ? Math.max(0, Math.min(1000, Math.round(input.displayOrder)))
+      : 1;
+
+    return stripUndefinedDeep({
+      id: id.slice(0, 128),
+      type: input.type,
+      title: cleanTitle,
+      value: cleanValue,
+      ...(input.subtitle?.trim() ? { subtitle: input.subtitle.trim().slice(0, 300) } : {}),
+      ...(rawUrl ? { actionUrl: rawUrl } : {}),
+      ...(input.badgeText?.trim() ? { badgeText: input.badgeText.trim().slice(0, 40) } : {}),
+      isActive: Boolean(input.isActive),
+      displayOrder: orderNum,
+      createdAt: createdAt.slice(0, 60),
+      updatedAt: updatedAt.slice(0, 60),
+      updatedBy: (adminEmail || adminUid).slice(0, 150),
+    });
+  }
+
+  private buildInitializedPlatformConfigPayload(
+    currentConfig: PlatformConfig,
+    adminUid: string,
+    adminEmail: string,
+    nowIso: string
+  ): PlatformConfig {
+    return stripUndefinedDeep({
+      ...DEFAULT_PLATFORM_CONFIG,
+      ...currentConfig,
+      id: 'global',
+      platformName: (currentConfig.platformName || DEFAULT_PLATFORM_CONFIG.platformName).trim().slice(0, 80),
+      supportEmail: (currentConfig.supportEmail || DEFAULT_PLATFORM_CONFIG.supportEmail).trim().slice(0, 150),
+      maintenanceBannerMessage: (currentConfig.maintenanceBannerMessage || '').slice(0, 500),
+      emailTemplates: normalizeEmailTemplates(currentConfig.emailTemplates),
+      contactChannelsInitialized: true,
+      updatedAt: nowIso.slice(0, 60),
+      updatedBy: (adminEmail || adminUid).slice(0, 150),
+    });
+  }
+
+  async fetchContactChannels(maxItems = 100): Promise<ContactChannel[]> {
+    try {
+      const q = query(
+        collection(db, 'contactChannels'),
+        orderBy('displayOrder', 'asc'),
+        limit(maxItems)
+      );
+      const snap = await getDocs(q);
+      return snap.docs.map(d => d.data() as ContactChannel);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'contactChannels');
+    }
+  }
+
+  subscribeContactChannels(
+    onData: (channels: ContactChannel[]) => void,
+    onError?: (err: Error) => void,
+    maxItems = 100
+  ): Unsubscribe {
+    if (!auth.currentUser) {
+      return () => {};
+    }
+    const q = query(
+      collection(db, 'contactChannels'),
+      orderBy('displayOrder', 'asc'),
+      limit(maxItems)
+    );
+    return onSnapshot(
+      q,
+      snap => {
+        onData(snap.docs.map(d => d.data() as ContactChannel));
+      },
+      err => {
+        try {
+          handleFirestoreError(err, OperationType.LIST, 'contactChannels');
+        } catch (wrappedErr) {
+          if (onError) {
+            onError(wrappedErr instanceof Error ? wrappedErr : new Error(String(wrappedErr)));
+          }
+        }
+      }
+    );
+  }
+
+  async createContactChannel(
+    input: ContactChannelInput,
+    currentConfig: PlatformConfig,
+    wasInitialized: boolean,
+    adminUid: string,
+    adminEmail: string
+  ): Promise<ContactChannel> {
+    const nowIso = new Date().toISOString();
+    const channelId = `ch_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
+    const newChannel = this.buildContactChannelDoc(
+      channelId,
+      input,
+      nowIso,
+      nowIso,
+      adminUid,
+      adminEmail
+    );
+
+    try {
+      const batch = writeBatch(db);
+      if (!wasInitialized) {
+        const defaults = buildDefaultContactChannels(currentConfig.supportEmail);
+        defaults.forEach(def => {
+          const sanitizedDef = this.buildContactChannelDoc(
+            def.id,
+            def,
+            nowIso,
+            nowIso,
+            adminUid,
+            adminEmail
+          );
+          batch.set(doc(db, 'contactChannels', sanitizedDef.id), sanitizedDef);
+        });
+        batch.set(
+          PLATFORM_CONFIG_DOC,
+          this.buildInitializedPlatformConfigPayload(currentConfig, adminUid, adminEmail, nowIso),
+          { merge: true }
+        );
+      }
+      batch.set(doc(db, 'contactChannels', channelId), newChannel);
+      await batch.commit();
+
+      await this.recordAuditLog({
+        adminUid,
+        adminEmail,
+        action: 'create_contact_channel',
+        targetId: channelId,
+        targetLabel: newChannel.title,
+        details: `Adicionou dado de contato público "${newChannel.title}" (${newChannel.value}) na página /contato.`,
+      });
+      return newChannel;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `contactChannels/${channelId}`);
+    }
+  }
+
+  async updateContactChannel(
+    channelId: string,
+    input: ContactChannelInput,
+    existingCreatedAt: string | undefined,
+    currentConfig: PlatformConfig,
+    wasInitialized: boolean,
+    adminUid: string,
+    adminEmail: string
+  ): Promise<ContactChannel> {
+    const nowIso = new Date().toISOString();
+    const updatedChannel = this.buildContactChannelDoc(
+      channelId,
+      input,
+      existingCreatedAt || nowIso,
+      nowIso,
+      adminUid,
+      adminEmail
+    );
+
+    try {
+      const batch = writeBatch(db);
+      if (!wasInitialized) {
+        const defaults = buildDefaultContactChannels(currentConfig.supportEmail);
+        defaults
+          .filter(def => def.id !== channelId)
+          .forEach(def => {
+            const sanitizedDef = this.buildContactChannelDoc(
+              def.id,
+              def,
+              nowIso,
+              nowIso,
+              adminUid,
+              adminEmail
+            );
+            batch.set(doc(db, 'contactChannels', sanitizedDef.id), sanitizedDef);
+          });
+        batch.set(
+          PLATFORM_CONFIG_DOC,
+          this.buildInitializedPlatformConfigPayload(currentConfig, adminUid, adminEmail, nowIso),
+          { merge: true }
+        );
+      }
+
+      batch.set(doc(db, 'contactChannels', channelId), updatedChannel);
+
+      if (
+        channelId === 'ch_default_email' &&
+        updatedChannel.type === 'email' &&
+        updatedChannel.value &&
+        updatedChannel.value !== currentConfig.supportEmail
+      ) {
+        const syncedConfig = this.buildInitializedPlatformConfigPayload(
+          { ...currentConfig, supportEmail: updatedChannel.value.slice(0, 150) },
+          adminUid,
+          adminEmail,
+          nowIso
+        );
+        batch.set(PLATFORM_CONFIG_DOC, syncedConfig, { merge: true });
+      }
+
+      await batch.commit();
+
+      await this.recordAuditLog({
+        adminUid,
+        adminEmail,
+        action: 'update_contact_channel',
+        targetId: channelId,
+        targetLabel: updatedChannel.title,
+        details: `Atualizou dado de contato "${updatedChannel.title}" (${updatedChannel.value}, status: ${updatedChannel.isActive ? 'visível' : 'oculto'}).`,
+      });
+      return updatedChannel;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `contactChannels/${channelId}`);
+    }
+  }
+
+  async deleteContactChannel(
+    channel: ContactChannel,
+    currentConfig: PlatformConfig,
+    wasInitialized: boolean,
+    adminUid: string,
+    adminEmail: string
+  ): Promise<void> {
+    const nowIso = new Date().toISOString();
+    try {
+      if (!wasInitialized) {
+        const batch = writeBatch(db);
+        const defaults = buildDefaultContactChannels(currentConfig.supportEmail);
+        defaults
+          .filter(def => def.id !== channel.id)
+          .forEach(def => {
+            const sanitizedDef = this.buildContactChannelDoc(
+              def.id,
+              def,
+              nowIso,
+              nowIso,
+              adminUid,
+              adminEmail
+            );
+            batch.set(doc(db, 'contactChannels', sanitizedDef.id), sanitizedDef);
+          });
+        batch.set(
+          PLATFORM_CONFIG_DOC,
+          this.buildInitializedPlatformConfigPayload(currentConfig, adminUid, adminEmail, nowIso),
+          { merge: true }
+        );
+        await batch.commit();
+      } else {
+        await deleteDoc(doc(db, 'contactChannels', channel.id));
+      }
+
+      await this.recordAuditLog({
+        adminUid,
+        adminEmail,
+        action: 'delete_contact_channel',
+        targetId: channel.id,
+        targetLabel: channel.title,
+        details: `Excluiu o canal de contato "${channel.title}" (${channel.value}) da página /contato.`,
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `contactChannels/${channel.id}`);
+    }
+  }
+
+  async restoreDefaultContactChannels(
+    currentConfig: PlatformConfig,
+    existingChannels: ContactChannel[],
+    adminUid: string,
+    adminEmail: string
+  ): Promise<void> {
+    const nowIso = new Date().toISOString();
+    try {
+      const defaults = buildDefaultContactChannels(currentConfig.supportEmail);
+      const defaultIds = new Set(defaults.map(d => d.id));
+      const batch = writeBatch(db);
+
+      existingChannels.forEach(ch => {
+        if (!defaultIds.has(ch.id)) {
+          batch.delete(doc(db, 'contactChannels', ch.id));
+        }
+      });
+
+      defaults.forEach(def => {
+        const sanitizedDef = this.buildContactChannelDoc(
+          def.id,
+          def,
+          nowIso,
+          nowIso,
+          adminUid,
+          adminEmail
+        );
+        batch.set(doc(db, 'contactChannels', sanitizedDef.id), sanitizedDef);
+      });
+
+      batch.set(
+        PLATFORM_CONFIG_DOC,
+        this.buildInitializedPlatformConfigPayload(currentConfig, adminUid, adminEmail, nowIso),
+        { merge: true }
+      );
+
+      await batch.commit();
+
+      await this.recordAuditLog({
+        adminUid,
+        adminEmail,
+        action: 'restore_contact_channels',
+        targetId: 'contactChannels',
+        targetLabel: 'Canais Padrão /contato',
+        details: 'Restaurou os canais de contato padrão exibidos na página /contato.',
+      });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'contactChannels');
     }
   }
 

@@ -936,23 +936,91 @@ service cloud.firestore {
     // =========================================================================
     // 21. /contactInquiries/{inquiryId} (Public Write-Once Support Form + Admin Triage)
     // =========================================================================
+    function isValidContactInquirySchema(data) {
+      let allowedKeys = [
+        'id', 'name', 'email', 'phone', 'subject', 'message',
+        'protocol', 'status', 'source', 'senderUid', 'senderRole',
+        'createdAt', 'firestoreTimestamp', 'reviewedAt', 'reviewedBy', 'adminNotes'
+      ];
+      return data.keys().hasAll(['id', 'name', 'email', 'subject', 'message', 'protocol', 'status', 'createdAt'])
+        && data.keys().hasOnly(allowedKeys)
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 120
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 3000
+        && data.protocol is string && data.protocol.size() >= 3 && data.protocol.size() <= 30
+        && data.status in ['pending', 'in_progress', 'reviewed', 'resolved']
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 60
+        && isSafeOptionalString(data, 'phone', 30)
+        && isSafeOptionalString(data, 'source', 60)
+        && isSafeOptionalString(data, 'senderUid', 128)
+        && isSafeOptionalString(data, 'senderRole', 40)
+        && isSafeOptionalString(data, 'reviewedAt', 60)
+        && isSafeOptionalString(data, 'reviewedBy', 150)
+        && isSafeOptionalString(data, 'adminNotes', 2000)
+        && (!('firestoreTimestamp' in data) || data.firestoreTimestamp is timestamp);
+    }
+
     match /contactInquiries/{inquiryId} {
       allow get, list, delete: if isAdmin();
+      allow create: if isValidId(inquiryId)
+        && isValidContactInquirySchema(request.resource.data)
+        && request.resource.data.id == inquiryId
+        && request.resource.data.status == 'pending'
+        && !('reviewedAt' in request.resource.data)
+        && !('reviewedBy' in request.resource.data)
+        && !('adminNotes' in request.resource.data)
+        && (!('senderUid' in request.resource.data) || (isSignedIn() && request.resource.data.senderUid == request.auth.uid))
+        && (!('senderRole' in request.resource.data) || isSignedIn());
       allow update: if isAdmin()
         && isValidId(inquiryId)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy', 'adminNotes'])
-        && request.resource.data.status in ['pending', 'in_progress', 'reviewed', 'resolved']
-        && isSafeOptionalString(request.resource.data, 'reviewedAt', 60)
-        && isSafeOptionalString(request.resource.data, 'reviewedBy', 150)
-        && isSafeOptionalString(request.resource.data, 'adminNotes', 2000);
-      allow create: if isValidId(inquiryId)
-        && request.resource.data.keys().hasAll(['id', 'name', 'email', 'subject', 'message', 'protocol', 'status', 'createdAt'])
-        && request.resource.data.keys().hasOnly(['id', 'name', 'email', 'phone', 'subject', 'message', 'protocol', 'status', 'createdAt', 'firestoreTimestamp'])
-        && request.resource.data.name is string && request.resource.data.name.size() >= 1 && request.resource.data.name.size() <= 120
-        && request.resource.data.email is string && request.resource.data.email.size() >= 3 && request.resource.data.email.size() <= 150
-        && request.resource.data.subject is string && request.resource.data.subject.size() >= 1 && request.resource.data.subject.size() <= 120
-        && request.resource.data.message is string && request.resource.data.message.size() >= 1 && request.resource.data.message.size() <= 3000
-        && request.resource.data.status == 'pending';
+        && isValidContactInquirySchema(request.resource.data)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy', 'adminNotes']);
+    }
+
+    // =========================================================================
+    // 21b. /contactChannels/{channelId} (Public Contact Info on /contato + Admin CRUD)
+    // =========================================================================
+    function isValidContactChannelSchema(data, channelId) {
+      let allowedKeys = [
+        'id', 'type', 'title', 'value', 'subtitle', 'actionUrl',
+        'badgeText', 'isActive', 'displayOrder', 'createdAt',
+        'updatedAt', 'updatedBy'
+      ];
+      return data.keys().hasAll([
+          'id', 'type', 'title', 'value', 'isActive',
+          'displayOrder', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == channelId
+        && data.type in ['email', 'whatsapp', 'phone', 'hours', 'location', 'link']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 80
+        && data.value is string && data.value.size() >= 1 && data.value.size() <= 200
+        && isSafeOptionalString(data, 'subtitle', 300)
+        && isSafeOptionalString(data, 'actionUrl', 500)
+        && (!('actionUrl' in data) || data.actionUrl == '' || data.actionUrl.matches('^(https://|http://|mailto:|tel:).+'))
+        && isSafeOptionalString(data, 'badgeText', 40)
+        && data.isActive is bool
+        && data.displayOrder is number && data.displayOrder >= 0 && data.displayOrder <= 1000
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 60
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 60
+        && isSafeOptionalString(data, 'updatedBy', 150);
+    }
+
+    match /contactChannels/{channelId} {
+      allow get, list: if true;
+      allow create: if isValidId(channelId)
+        && isAdmin()
+        && isValidContactChannelSchema(request.resource.data, channelId);
+      allow update: if isValidId(channelId)
+        && isAdmin()
+        && isValidContactChannelSchema(request.resource.data, channelId)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isValidId(channelId) && isAdmin();
     }
 
     // =========================================================================
@@ -993,7 +1061,7 @@ service cloud.firestore {
         'allowProfessionalRegistration', 'requireManualProfessionalApproval',
         'socialCareEnabled', 'maxSessionHourlyRate', 'defaultSessionDuration',
         'maintenanceBannerEnabled', 'maintenanceBannerMessage',
-        'emailTemplates', 'updatedAt', 'updatedBy'
+        'emailTemplates', 'contactChannelsInitialized', 'updatedAt', 'updatedBy'
       ];
       return data.keys().hasAll(requiredKeys)
         && data.keys().hasOnly(allowedKeys)
@@ -1009,6 +1077,7 @@ service cloud.firestore {
         && data.maintenanceBannerEnabled is bool
         && data.maintenanceBannerMessage is string && data.maintenanceBannerMessage.size() <= 500
         && (!('emailTemplates' in data) || isValidEmailTemplatesMap(data.emailTemplates))
+        && isSafeOptionalBool(data, 'contactChannelsInitialized')
         && data.updatedAt is string && data.updatedAt.size() <= 60
         && data.updatedBy is string && data.updatedBy.size() <= 150;
     }
@@ -1033,6 +1102,8 @@ service cloud.firestore {
       let validActions = [
         'approve_professional', 'reject_professional', 'revoke_professional',
         'update_platform_config', 'update_contact_inquiry', 'delete_contact_inquiry',
+        'create_contact_channel', 'update_contact_channel', 'delete_contact_channel',
+        'restore_contact_channels',
         'delete_clinic_unit', 'delete_testimonial', 'grant_admin', 'revoke_admin',
         'reset_user_password'
       ];

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Mail, 
   Phone, 
@@ -13,26 +13,91 @@ import {
   Copy, 
   Check, 
   PhoneCall,
-  Sparkles,
-  ArrowRight
+  Globe,
 } from 'lucide-react';
-import { CONTACT_SUBJECT_OPTIONS, ContactFormData, ContactFormErrors, ContactSubject } from '../types/contact';
+import {
+  CONTACT_SUBJECT_OPTIONS,
+  ContactChannel,
+  ContactChannelType,
+  ContactFormData,
+  ContactFormErrors,
+  buildDefaultContactChannels,
+  getSafeContactChannelHref,
+} from '../types/contact';
 import { contactService } from '../services/contactService';
 import { maskPhone } from '../utils/maskUtils';
+import { useAuth } from '../context/AuthContext';
 
 interface ContactUsProps {
   id?: string;
   onNavigateHome?: () => void;
   isStandalonePage?: boolean;
+  supportEmail?: string;
 }
 
 const MAX_MESSAGE_LENGTH = 1000;
 
+const CHANNEL_STYLE_MAP: Record<
+  ContactChannelType,
+  {
+    icon: React.ComponentType<{ className?: string }>;
+    iconBox: string;
+    hoverBox: string;
+    linkHover: string;
+  }
+> = {
+  email: {
+    icon: Mail,
+    iconBox: 'bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 group-hover:bg-sky-700 group-hover:text-white',
+    hoverBox: 'hover:border-sky-200 dark:hover:border-sky-700 hover:bg-sky-50/40 dark:hover:bg-slate-800',
+    linkHover: 'hover:text-sky-700 dark:hover:text-sky-400',
+  },
+  whatsapp: {
+    icon: PhoneCall,
+    iconBox: 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 group-hover:bg-emerald-700 group-hover:text-white',
+    hoverBox: 'hover:border-emerald-200 dark:hover:border-emerald-700 hover:bg-emerald-50/40 dark:hover:bg-slate-800',
+    linkHover: 'hover:text-emerald-700 dark:hover:text-emerald-400',
+  },
+  phone: {
+    icon: Phone,
+    iconBox: 'bg-indigo-100 dark:bg-indigo-950/80 text-indigo-800 dark:text-indigo-300 group-hover:bg-indigo-700 group-hover:text-white',
+    hoverBox: 'hover:border-indigo-200 dark:hover:border-indigo-700 hover:bg-indigo-50/40 dark:hover:bg-slate-800',
+    linkHover: 'hover:text-indigo-700 dark:hover:text-indigo-400',
+  },
+  hours: {
+    icon: Clock,
+    iconBox: 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300',
+    hoverBox: '',
+    linkHover: 'hover:text-amber-700 dark:hover:text-amber-400',
+  },
+  location: {
+    icon: MapPin,
+    iconBox: 'bg-purple-100 dark:bg-purple-950/80 text-purple-800 dark:text-purple-300',
+    hoverBox: '',
+    linkHover: 'hover:text-purple-700 dark:hover:text-purple-400',
+  },
+  link: {
+    icon: Globe,
+    iconBox: 'bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200 group-hover:bg-sky-700 group-hover:text-white',
+    hoverBox: 'hover:border-sky-200 dark:hover:border-sky-700 hover:bg-sky-50/40 dark:hover:bg-slate-800',
+    linkHover: 'hover:text-sky-700 dark:hover:text-sky-400',
+  },
+};
+
 export const ContactUs: React.FC<ContactUsProps> = ({ 
   id = 'fale-conosco',
   onNavigateHome,
-  isStandalonePage = false
+  isStandalonePage = false,
+  supportEmail = 'suporte@psiconnect.com.br',
 }) => {
+  const { user } = useAuth();
+
+  // Configured public contact channels loaded from Firestore
+  const [contactChannels, setContactChannels] = useState<ContactChannel[]>(() =>
+    buildDefaultContactChannels(supportEmail).filter(c => c.isActive)
+  );
+  const [loadingChannels, setLoadingChannels] = useState(true);
+
   // Form State
   const [formData, setFormData] = useState<ContactFormData>({
     name: '',
@@ -43,14 +108,54 @@ export const ContactUs: React.FC<ContactUsProps> = ({
   });
 
   const [errors, setErrors] = useState<ContactFormErrors>({});
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionSuccess, setSubmissionSuccess] = useState<{
     protocol: string;
     createdAt: string;
   } | null>(null);
 
-  // Quick feedback for copying email to clipboard
-  const [copiedEmail, setCopiedEmail] = useState(false);
+  // Quick feedback for copying channel value to clipboard
+  const [copiedChannelId, setCopiedChannelId] = useState<string | null>(null);
+
+  // Load admin-configured contact channels on mount and when returning to window
+  useEffect(() => {
+    let active = true;
+    const loadChannels = async () => {
+      try {
+        const res = await contactService.fetchPublicContactChannels(supportEmail);
+        if (active) {
+          setContactChannels(res.channels);
+        }
+      } catch {
+        // Fallback already populated cleanly on initial state
+      } finally {
+        if (active) {
+          setLoadingChannels(false);
+        }
+      }
+    };
+    void loadChannels();
+    const onFocus = () => {
+      void loadChannels();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [supportEmail]);
+
+  // Prefill contact fields when user is authenticated and fields are still blank
+  useEffect(() => {
+    if (!user) return;
+    setFormData(prev => ({
+      ...prev,
+      name: prev.name || user.name || '',
+      email: prev.email || user.email || '',
+      phone: prev.phone || (user.phone ? maskPhone(user.phone) : ''),
+    }));
+  }, [user]);
 
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const formatted = maskPhone(e.target.value);
@@ -58,6 +163,7 @@ export const ContactUs: React.FC<ContactUsProps> = ({
     if (errors.phone) {
       setErrors(prev => ({ ...prev, phone: undefined }));
     }
+    if (submitError) setSubmitError(null);
   };
 
   const handleInputChange = (
@@ -75,6 +181,7 @@ export const ContactUs: React.FC<ContactUsProps> = ({
     if (errors[name as keyof ContactFormErrors]) {
       setErrors(prev => ({ ...prev, [name]: undefined }));
     }
+    if (submitError) setSubmitError(null);
   };
 
   const validateForm = (): boolean => {
@@ -119,6 +226,7 @@ export const ContactUs: React.FC<ContactUsProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
 
     if (!validateForm()) {
       return;
@@ -127,7 +235,10 @@ export const ContactUs: React.FC<ContactUsProps> = ({
     setIsSubmitting(true);
 
     try {
-      const result = await contactService.submitInquiry(formData);
+      const result = await contactService.submitInquiry(formData, {
+        source: '/contato',
+        senderRole: user?.role,
+      });
       if (result.success) {
         setSubmissionSuccess({
           protocol: result.protocol,
@@ -135,9 +246,9 @@ export const ContactUs: React.FC<ContactUsProps> = ({
         });
       }
     } catch {
-      setErrors({
-        message: 'Houve uma falha ao enviar sua mensagem. Por favor, tente novamente.'
-      });
+      setSubmitError(
+        'Não foi possível registrar sua mensagem no momento. Verifique sua conexão e tente novamente.'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -145,20 +256,23 @@ export const ContactUs: React.FC<ContactUsProps> = ({
 
   const handleResetForm = () => {
     setFormData({
-      name: '',
-      email: '',
-      phone: '',
+      name: user?.name || '',
+      email: user?.email || '',
+      phone: user?.phone ? maskPhone(user.phone) : '',
       subject: '',
       message: ''
     });
     setErrors({});
+    setSubmitError(null);
     setSubmissionSuccess(null);
   };
 
-  const handleCopyEmail = () => {
-    navigator.clipboard.writeText('suporte@psiconnect.com.br');
-    setCopiedEmail(true);
-    setTimeout(() => setCopiedEmail(false), 2500);
+  const handleCopyChannelValue = (channelId: string, val: string) => {
+    navigator.clipboard.writeText(val);
+    setCopiedChannelId(channelId);
+    window.setTimeout(() => {
+      setCopiedChannelId(prev => (prev === channelId ? null : prev));
+    }, 2500);
   };
 
   const charsRemaining = MAX_MESSAGE_LENGTH - formData.message.length;
@@ -210,107 +324,95 @@ export const ContactUs: React.FC<ContactUsProps> = ({
                 </p>
               </div>
 
-              {/* Informational Blocks */}
+              {/* Dynamic Configured Contact Channels */}
               <div className="space-y-4">
-                
-                {/* 1. E-mail de Suporte */}
-                <div className="flex items-start gap-3.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 hover:border-sky-200 dark:hover:border-sky-700 hover:bg-sky-50/40 dark:hover:bg-slate-800 transition-colors group">
-                  <div className="w-10 h-10 rounded-xl bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 flex items-center justify-center shrink-0 group-hover:bg-sky-700 group-hover:text-white transition-colors">
-                    <Mail className="w-5 h-5" />
+                {loadingChannels && contactChannels.length === 0 ? (
+                  <div className="space-y-3" aria-busy="true">
+                    {[1, 2, 3].map(n => (
+                      <div
+                        key={n}
+                        className="h-20 rounded-2xl bg-slate-100 dark:bg-slate-800/60 animate-pulse"
+                      />
+                    ))}
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide block">
-                      E-mail de Suporte
-                    </span>
-                    <a 
-                      href="mailto:suporte@psiconnect.com.br"
-                      className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white hover:text-sky-700 dark:hover:text-sky-400 transition-colors block truncate"
-                    >
-                      suporte@psiconnect.com.br
-                    </a>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
-                      Resposta média em até 24h úteis
-                    </span>
+                ) : contactChannels.length === 0 ? (
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Utilize o formulário direto ao lado para enviar sua solicitação à nossa equipe.
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyEmail}
-                    className="p-2 text-slate-400 hover:text-sky-700 dark:hover:text-sky-400 hover:bg-white dark:hover:bg-slate-700 rounded-lg transition-colors border border-transparent hover:border-slate-200 dark:hover:border-slate-600"
-                    title="Copiar e-mail"
-                    aria-label="Copiar endereço de e-mail"
-                  >
-                    {copiedEmail ? <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-4 h-4" />}
-                  </button>
-                </div>
+                ) : (
+                  contactChannels.map(channel => {
+                    const style = CHANNEL_STYLE_MAP[channel.type] || CHANNEL_STYLE_MAP.link;
+                    const IconComp = style.icon;
+                    const href = getSafeContactChannelHref(channel);
+                    const isExternal = Boolean(href && href.startsWith('http'));
+                    const canCopy =
+                      channel.type === 'email' ||
+                      channel.type === 'whatsapp' ||
+                      channel.type === 'phone';
 
-                {/* 2. Telefone / WhatsApp */}
-                <div className="flex items-start gap-3.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 hover:border-emerald-200 dark:hover:border-emerald-700 hover:bg-emerald-50/40 dark:hover:bg-slate-800 transition-colors group">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300 flex items-center justify-center shrink-0 group-hover:bg-emerald-700 group-hover:text-white transition-colors">
-                    <PhoneCall className="w-5 h-5" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide block">
-                        Telefone & WhatsApp
-                      </span>
-                      <span className="inline-flex items-center px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300">
-                        Online
-                      </span>
-                    </div>
-                    <div className="space-y-0.5 mt-0.5">
-                      <a 
-                        href="https://wa.me/5511987654321?text=Ol%C3%A1%2C%20gostaria%20de%20informa%C3%A7%C3%B5es%20sobre%20a%20plataforma%20PsiConnect"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors block truncate"
+                    return (
+                      <div
+                        key={channel.id}
+                        className={`flex items-start gap-3.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 transition-colors group ${style.hoverBox}`}
                       >
-                        (11) 98765-4321 <span className="font-normal text-slate-500 dark:text-slate-400">(WhatsApp)</span>
-                      </a>
-                      <a 
-                        href="tel:+551140028922"
-                        className="text-xs text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white block"
-                      >
-                        (11) 4002-8922 <span className="text-[11px] text-slate-400 dark:text-slate-500">(Central Telefônica)</span>
-                      </a>
-                    </div>
-                  </div>
-                </div>
+                        <div
+                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors ${style.iconBox}`}
+                        >
+                          <IconComp className="w-5 h-5" />
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide block">
+                              {channel.title}
+                            </span>
+                            {channel.badgeText && (
+                              <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                                · {channel.badgeText}
+                              </span>
+                            )}
+                          </div>
 
-                {/* 3. Horário de Atendimento */}
-                <div className="flex items-start gap-3.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 transition-colors">
-                  <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300 flex items-center justify-center shrink-0">
-                    <Clock className="w-5 h-5" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide block">
-                      Horário de Atendimento
-                    </span>
-                    <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white mt-0.5">
-                      Segunda a Sexta: 08h às 20h
-                    </p>
-                    <p className="text-xs text-slate-600 dark:text-slate-300">
-                      Sábados: 08h às 14h <span className="text-[10px] text-slate-400 dark:text-slate-500">(Horário de Brasília)</span>
-                    </p>
-                  </div>
-                </div>
+                          {href ? (
+                            <a
+                              href={href}
+                              target={isExternal ? '_blank' : undefined}
+                              rel={isExternal ? 'noopener noreferrer' : undefined}
+                              className={`text-xs sm:text-sm font-bold text-slate-900 dark:text-white transition-colors block truncate mt-0.5 ${style.linkHover}`}
+                            >
+                              {channel.value}
+                            </a>
+                          ) : (
+                            <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white mt-0.5 break-words">
+                              {channel.value}
+                            </p>
+                          )}
 
-                {/* 4. Endereço / Localização */}
-                <div className="flex items-start gap-3.5 p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700 transition-colors">
-                  <div className="w-10 h-10 rounded-xl bg-purple-100 dark:bg-purple-950/80 text-purple-800 dark:text-purple-300 flex items-center justify-center shrink-0">
-                    <MapPin className="w-5 h-5" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wide block">
-                      Localização & Abrangência
-                    </span>
-                    <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white mt-0.5">
-                      Sede Operacional: São Paulo - SP
-                    </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Atendimento 100% digital em todo o Brasil e para brasileiros no exterior
-                    </p>
-                  </div>
-                </div>
+                          {channel.subtitle && (
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 block mt-0.5">
+                              {channel.subtitle}
+                            </span>
+                          )}
+                        </div>
+
+                        {canCopy && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyChannelValue(channel.id, channel.value)}
+                            className="p-2 text-slate-400 hover:text-sky-700 dark:hover:text-sky-400 hover:bg-white dark:hover:bg-slate-700 rounded-lg transition-colors border border-transparent hover:border-slate-200 dark:hover:border-slate-600 cursor-pointer shrink-0"
+                            title={`Copiar ${channel.title}`}
+                            aria-label={`Copiar ${channel.title}`}
+                          >
+                            {copiedChannelId === channel.id ? (
+                              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                              <Copy className="w-4 h-4" />
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
               </div>
 
               {/* Ethical & Security Commitment Banner */}
@@ -357,19 +459,19 @@ export const ContactUs: React.FC<ContactUsProps> = ({
                 /* Feedback Visual de Sucesso Após Envio                      */
                 /* ========================================================== */
                 <div className="py-8 sm:py-12 flex flex-col items-center text-center space-y-6 animate-in fade-in zoom-in-95 duration-200">
-                  <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shadow-xs ring-8 ring-emerald-50">
+                  <div className="w-16 h-16 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center shadow-xs ring-8 ring-emerald-50 dark:ring-emerald-950/30">
                     <CheckCircle2 className="w-9 h-9" />
                   </div>
 
                   <div className="space-y-2 max-w-md">
-                    <span className="text-xs font-bold text-emerald-700 uppercase tracking-wider">
+                    <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 uppercase tracking-wider">
                       Envio Confirmado
                     </span>
-                    <h3 className="text-2xl font-bold text-slate-900">
+                    <h3 className="text-2xl font-bold text-slate-900 dark:text-white">
                       Mensagem enviada com sucesso!
                     </h3>
-                    <p className="text-sm text-slate-600 leading-relaxed">
-                      Recebemos sua solicitação. Entraremos em contato em breve através do e-mail ou telefone informados.
+                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Recebemos sua solicitação. Nossa equipe administrativa já recebeu o chamado e entrará em contato através do e-mail ou telefone informados.
                     </p>
                   </div>
 
@@ -617,6 +719,16 @@ export const ContactUs: React.FC<ContactUsProps> = ({
                       </p>
                     )}
                   </div>
+
+                  {submitError && (
+                    <div
+                      role="alert"
+                      className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 flex items-start gap-2.5"
+                    >
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                      <span>{submitError}</span>
+                    </div>
+                  )}
 
                   {/* Botão de Envio */}
                   <div className="pt-2">

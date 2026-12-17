@@ -333,8 +333,7 @@ async function startServer() {
         res.status(503).json({
           ok: false,
           code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
-          error:
-            'Permissão IAM (Firebase Authentication Admin e Service Usage Consumer) pendente na conta de serviço do projeto Firebase.',
+          error: `Permissão IAM (Firebase Authentication Admin e Service Usage Consumer) pendente na conta de serviço do projeto ${firebaseProjectId}.`,
         });
         return;
       }
@@ -382,9 +381,18 @@ async function startServer() {
       });
 
       if (error) {
+        const msg = (error.message || '').toLowerCase();
+        let friendlyError = error.message || 'Falha ao despachar e-mail pelo Resend.';
+        if (msg.includes('domain is not verified')) {
+          friendlyError =
+            'O domínio configurado em RESEND_FROM_EMAIL não está verificado no Resend. Use um domínio próprio verificado em resend.com/domains ou deixe RESEND_FROM_EMAIL vazio para testar com onboarding@resend.dev.';
+        } else if (msg.includes('only send testing emails to your own email')) {
+          friendlyError =
+            'No modo de teste do Resend (onboarding@resend.dev), só é possível enviar para o e-mail da própria conta Resend. Para enviar para outros destinatários, verifique um domínio próprio em resend.com/domains.';
+        }
         res.status(502).json({
           ok: false,
-          error: error.message || 'Falha ao despachar e-mail pelo Resend.',
+          error: friendlyError,
         });
         return;
       }

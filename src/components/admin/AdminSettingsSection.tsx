@@ -13,6 +13,8 @@ import {
   Check,
   Eye,
   Info,
+  PhoneCall,
+  ArrowRight,
 } from 'lucide-react';
 import {
   AdminAccount,
@@ -105,6 +107,8 @@ interface AdminSettingsSectionProps {
   config: PlatformConfig;
   admins: AdminAccount[];
   auditLogs: AdminAuditLog[];
+  activeContactChannelsCount?: number;
+  onManageContactChannels?: () => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -114,6 +118,8 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
   config,
   admins,
   auditLogs,
+  activeContactChannelsCount,
+  onManageContactChannels,
   onRefresh,
 }) => {
   const [formState, setFormState] = useState<Omit<PlatformConfig, 'id' | 'updatedAt' | 'updatedBy'>>({
@@ -372,6 +378,32 @@ export const AdminSettingsSection: React.FC<AdminSettingsSectionProps> = ({
             />
           </div>
         </div>
+
+        {onManageContactChannels && (
+          <div className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+            <div className="flex items-start gap-2.5">
+              <PhoneCall className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-semibold text-slate-900 dark:text-white block">
+                  Canais Públicos de Contato (/contato)
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {typeof activeContactChannelsCount === 'number'
+                    ? `${activeContactChannelsCount} canais visíveis configurados (e-mail, WhatsApp, telefones, horários e localização).`
+                    : 'Configure e-mail, WhatsApp, telefones, horários e endereço exibidos em /contato.'}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onManageContactChannels}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <span>Configurar Dados de /contato</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-xs">
           {[

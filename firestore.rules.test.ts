@@ -172,6 +172,7 @@ describe('PsiConnect Firestore Rules Static Security & Dirty Dozen Verification'
       '/moodEntries/{entryId}',
       '/testimonials/{testimonialId}',
       '/contactInquiries/{inquiryId}',
+      '/contactChannels/{channelId}',
       '/platformConfig/{configId}',
       '/adminAuditLogs/{logId}',
     ];
@@ -215,6 +216,20 @@ describe('PsiConnect Firestore Rules Static Security & Dirty Dozen Verification'
     expect(rulesContent).toContain('request.auth.uid in resource.data.participantIds');
     expect(rulesContent).toContain('!(resource.data.status in [\'completed\', \'cancelled\'])');
     expect(rulesContent).toContain('isValidEmailTemplatesMap(data.emailTemplates)');
+  });
+
+  it('enforces contactInquiries validation blueprint, pending-only creation, and admin-only triage', () => {
+    expect(rulesContent).toContain('function isValidContactInquirySchema(data)');
+    expect(rulesContent).toMatch(/match \/contactInquiries\/\{inquiryId\}[\s\S]*?allow get, list, delete: if isAdmin\(\);/);
+    expect(rulesContent).toContain("request.resource.data.status == 'pending'");
+    expect(rulesContent).toContain("!('reviewedAt' in request.resource.data)");
+    expect(rulesContent).toContain("affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy', 'adminNotes'])");
+  });
+
+  it('enforces contactChannels validation blueprint, safe actionUrl schemes, and admin-only writes', () => {
+    expect(rulesContent).toContain('function isValidContactChannelSchema(data, channelId)');
+    expect(rulesContent).toContain("data.actionUrl.matches('^(https://|http://|mailto:|tel:).+')");
+    expect(rulesContent).toMatch(/match \/contactChannels\/\{channelId\}[\s\S]*?allow delete: if isValidId\(channelId\) && isAdmin\(\);/);
   });
 });
 

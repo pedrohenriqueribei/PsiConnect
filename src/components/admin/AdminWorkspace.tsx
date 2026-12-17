@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   ShieldCheck,
@@ -11,6 +11,9 @@ import {
   ExternalLink,
   Menu,
   X,
+  AlertCircle,
+  Inbox,
+  ArrowRight,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -26,7 +29,12 @@ import {
   DEFAULT_PLATFORM_CONFIG,
   PlatformConfig,
 } from '../../types/admin';
-import { ContactInquiry } from '../../types/contact';
+import {
+  ContactChannel,
+  ContactInquiry,
+  buildDefaultContactChannels,
+  getContactSubjectLabel,
+} from '../../types/contact';
 import { ClinicUnit } from '../../types/clinicUnit';
 import { adminService } from '../../services/adminService';
 import { storage } from '../../services/storage';
@@ -36,7 +44,7 @@ import { AdminOverviewSection } from './AdminOverviewSection';
 import { AdminVerificationsSection } from './AdminVerificationsSection';
 import { AdminUsersDirectorySection } from './AdminUsersDirectorySection';
 import { AdminUnitsModerationSection } from './AdminUnitsModerationSection';
-import { AdminSupportSection } from './AdminSupportSection';
+import { AdminSupportSection, SupportAdminView } from './AdminSupportSection';
 import { AdminSettingsSection } from './AdminSettingsSection';
 
 interface AdminWorkspaceProps {
@@ -48,7 +56,7 @@ interface AdminWorkspaceProps {
 const SECTION_META: Record<AdminSection, { label: string; subtitle: string }> = {
   overview: {
     label: 'Visão Geral',
-    subtitle: 'Indicadores operacionais, pendências prioritárias e registros de auditoria.',
+    subtitle: 'Indicadores operacionais, mensagens do /contato e registros de auditoria.',
   },
   verifications: {
     label: 'Homologação Profissional',
@@ -64,7 +72,7 @@ const SECTION_META: Record<AdminSection, { label: string; subtitle: string }> = 
   },
   support: {
     label: 'Suporte & Fale Conosco',
-    subtitle: 'Triagem e acompanhamento de chamados enviados pela plataforma.',
+    subtitle: 'Recepção de mensagens em tempo real e configuração dos canais exibidos em /contato.',
   },
   settings: {
     label: 'Configurações & Acesso',
@@ -80,6 +88,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
   const { user, logout } = useAuth();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [productionUsers, setProductionUsers] = useState<User[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>(() =>
@@ -88,18 +97,26 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
   const [clinicUnits, setClinicUnits] = useState<ClinicUnit[]>([]);
   const [testimonials, setTestimonials] = useState<PatientTestimonial[]>([]);
   const [inquiries, setInquiries] = useState<ContactInquiry[]>([]);
+  const [contactChannels, setContactChannels] = useState<ContactChannel[]>([]);
   const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(DEFAULT_PLATFORM_CONFIG);
   const [admins, setAdmins] = useState<AdminAccount[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
 
+  const [supportView, setSupportView] = useState<SupportAdminView>('inquiries');
+  const [focusedInquiryId, setFocusedInquiryId] = useState<string | null>(null);
+  const [newInquiryAlert, setNewInquiryAlert] = useState<ContactInquiry | null>(null);
+  const knownInquiryIdsRef = useRef<Set<string> | null>(null);
+
   const refreshAll = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [
         usersRes,
         unitsRes,
         testimonialsRes,
         inquiriesRes,
+        channelsRes,
         configRes,
         adminsRes,
         logsRes,
@@ -108,6 +125,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
         adminService.fetchClinicUnits(),
         adminService.fetchTestimonials(),
         adminService.fetchContactInquiries(),
+        adminService.fetchContactChannels(),
         adminService.fetchPlatformConfig(),
         adminService.fetchAdmins(),
         adminService.fetchAuditLogs(),
@@ -117,24 +135,92 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
       setClinicUnits(unitsRes);
       setTestimonials(testimonialsRes);
       setInquiries(inquiriesRes);
+      knownInquiryIdsRef.current = new Set(
+        inquiriesRes.map(i => i.firestoreDocId || i.id)
+      );
+      setContactChannels(channelsRes);
       setPlatformConfig(configRes);
       setAdmins(adminsRes);
       setAuditLogs(logsRes);
       setAppointments(storage.getAppointments());
+    } catch {
+      setLoadError(
+        'Não foi possível carregar todos os dados do painel administrativo. Verifique sua conexão e tente novamente.'
+      );
     } finally {
       setLoading(false);
     }
   }, []);
 
+  const adminUid = user?.id;
+
   useEffect(() => {
+    if (!adminUid) return;
     void refreshAll();
-    const unsub = storage.subscribe(() => {
+    const unsubStorage = storage.subscribe(() => {
       setAppointments(storage.getAppointments());
     });
-    return () => unsub();
-  }, [refreshAll]);
+    const unsubInquiries = adminService.subscribeContactInquiries(
+      liveInquiries => {
+        setInquiries(liveInquiries);
+        if (knownInquiryIdsRef.current === null) {
+          knownInquiryIdsRef.current = new Set(
+            liveInquiries.map(i => i.firestoreDocId || i.id)
+          );
+          return;
+        }
+        const newlyArrived = liveInquiries.find(item => {
+          const docId = item.firestoreDocId || item.id;
+          return (
+            item.status === 'pending' &&
+            !knownInquiryIdsRef.current?.has(docId)
+          );
+        });
+        knownInquiryIdsRef.current = new Set(
+          liveInquiries.map(i => i.firestoreDocId || i.id)
+        );
+        if (newlyArrived) {
+          setNewInquiryAlert(newlyArrived);
+        }
+      },
+      () => {
+        setLoadError(
+          'Não foi possível manter a sincronização em tempo real das mensagens de contato.'
+        );
+      }
+    );
+
+    const unsubChannels = adminService.subscribeContactChannels(
+      liveChannels => {
+        setContactChannels(liveChannels);
+      }
+    );
+
+    return () => {
+      unsubStorage();
+      unsubInquiries();
+      unsubChannels();
+    };
+  }, [adminUid, refreshAll]);
 
   if (!user) return null;
+
+  const activeContactChannelsCount =
+    Boolean(platformConfig.contactChannelsInitialized) || contactChannels.length > 0
+      ? contactChannels.filter(c => c.isActive).length
+      : buildDefaultContactChannels(platformConfig.supportEmail).filter(c => c.isActive).length;
+
+  const handleOpenInquiry = (inquiryId: string) => {
+    setFocusedInquiryId(inquiryId);
+    setSupportView('inquiries');
+    setNewInquiryAlert(null);
+    onNavigateSection('support');
+  };
+
+  const handleOpenContactChannels = () => {
+    setSupportView('channels');
+    onNavigateSection('support');
+  };
 
   const pendingCount = productionUsers.filter(
     u => !isProfessionalRole(u.role) && u.verificationStatus === 'pending'
@@ -311,7 +397,7 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
               type="button"
               onClick={() => void refreshAll()}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 disabled:opacity-50 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span className="hidden sm:inline">Atualizar</span>
@@ -321,7 +407,66 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
         </header>
 
         {/* Active Section Body */}
-        <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-5">
+          {loadError && (
+            <div
+              role="alert"
+              className="bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-800 dark:text-rose-200"
+            >
+              <div className="flex items-center gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                <span>{loadError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshAll()}
+                className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Tentar Novamente
+              </button>
+            </div>
+          )}
+
+          {newInquiryAlert && (
+            <div
+              role="status"
+              className="bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-sky-950 dark:text-sky-100"
+            >
+              <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                <Inbox className="w-4 h-4 shrink-0 text-sky-700 dark:text-sky-400 mt-0.5 sm:mt-0" />
+                <div className="min-w-0">
+                  <span className="font-semibold">Nova mensagem recebida via /contato:</span>{' '}
+                  <span className="font-mono">{newInquiryAlert.protocol}</span>
+                  <span aria-hidden="true"> · </span>
+                  <span>{newInquiryAlert.name}</span>
+                  <span aria-hidden="true"> · </span>
+                  <span className="font-medium">
+                    {getContactSubjectLabel(newInquiryAlert.subject)}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleOpenInquiry(newInquiryAlert.firestoreDocId || newInquiryAlert.id)
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-sky-600 hover:bg-slate-800 dark:hover:bg-sky-500 text-white font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  <span>Abrir Chamado</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewInquiryAlert(null)}
+                  className="px-2.5 py-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-sky-100 dark:hover:bg-sky-900/50 font-medium whitespace-nowrap cursor-pointer"
+                >
+                  Dispensar
+                </button>
+              </div>
+            </div>
+          )}
+
           {loading && productionUsers.length === 0 ? (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-12 text-center text-xs text-slate-500 dark:text-slate-400">
               Carregando ambiente administrativo...
@@ -334,6 +479,8 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
               inquiries={inquiries}
               auditLogs={auditLogs}
               onNavigateSection={onNavigateSection}
+              onOpenInquiry={handleOpenInquiry}
+              onOpenContactChannels={handleOpenContactChannels}
             />
           ) : activeSection === 'verifications' ? (
             <AdminVerificationsSection
@@ -362,6 +509,12 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
               adminUid={user.id}
               adminEmail={user.email}
               inquiries={inquiries}
+              contactChannels={contactChannels}
+              platformConfig={platformConfig}
+              activeView={supportView}
+              onChangeView={setSupportView}
+              focusedInquiryId={focusedInquiryId}
+              onClearFocus={() => setFocusedInquiryId(null)}
               onRefresh={refreshAll}
             />
           ) : (
@@ -371,6 +524,8 @@ export const AdminWorkspace: React.FC<AdminWorkspaceProps> = ({
               config={platformConfig}
               admins={admins}
               auditLogs={auditLogs}
+              activeContactChannelsCount={activeContactChannelsCount}
+              onManageContactChannels={handleOpenContactChannels}
               onRefresh={refreshAll}
             />
           )}

@@ -66,6 +66,7 @@ export interface PlatformConfig {
   maintenanceBannerEnabled: boolean;
   maintenanceBannerMessage: string;
   emailTemplates: PlatformEmailTemplates;
+  contactChannelsInitialized?: boolean;
   updatedAt: string;
   updatedBy: string;
 }
@@ -83,6 +84,7 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   maintenanceBannerEnabled: false,
   maintenanceBannerMessage: '',
   emailTemplates: DEFAULT_EMAIL_TEMPLATES,
+  contactChannelsInitialized: false,
   updatedAt: new Date(0).toISOString(),
   updatedBy: 'system',
 };
@@ -94,6 +96,10 @@ export type AdminAuditAction =
   | 'update_platform_config'
   | 'update_contact_inquiry'
   | 'delete_contact_inquiry'
+  | 'create_contact_channel'
+  | 'update_contact_channel'
+  | 'delete_contact_channel'
+  | 'restore_contact_channels'
   | 'delete_clinic_unit'
   | 'delete_testimonial'
   | 'grant_admin'
