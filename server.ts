@@ -41,7 +41,7 @@ function loadFirebaseAppletConfig(): { projectId?: string; firestoreDatabaseId?:
 }
 
 const { projectId: firebaseProjectId, firestoreDatabaseId } = loadFirebaseAppletConfig();
-if (firebaseProjectId && !process.env.GOOGLE_CLOUD_QUOTA_PROJECT) {
+if (firebaseProjectId) {
   process.env.GOOGLE_CLOUD_QUOTA_PROJECT = firebaseProjectId;
 }
 const firebaseAdminApp = firebaseProjectId
@@ -118,25 +118,77 @@ function buildInAppActionLink(
 }
 
 function getFirebaseErrorCode(err: unknown): string {
-  if (err && typeof err === 'object' && 'code' in err) {
-    return String((err as { code?: unknown }).code || '');
+  if (!err || typeof err !== 'object') return '';
+  const record = err as {
+    code?: unknown;
+    status?: unknown;
+    errorInfo?: { code?: unknown };
+    cause?: { code?: unknown };
+  };
+  if (record.code !== undefined && record.code !== null && String(record.code) !== '') {
+    return String(record.code);
+  }
+  if (record.errorInfo?.code !== undefined && record.errorInfo.code !== null) {
+    return String(record.errorInfo.code);
+  }
+  if (record.cause?.code !== undefined && record.cause.code !== null) {
+    return String(record.cause.code);
+  }
+  if (record.status !== undefined && record.status !== null) {
+    return String(record.status);
   }
   return '';
 }
 
+function getFirebaseErrorMessage(err: unknown): string {
+  if (!err) return '';
+  if (typeof err === 'string') return err;
+  if (typeof err !== 'object') return String(err);
+  const record = err as {
+    message?: unknown;
+    errorInfo?: { message?: unknown };
+    cause?: { message?: unknown };
+  };
+  return [
+    typeof record.message === 'string' ? record.message : '',
+    typeof record.errorInfo?.message === 'string' ? record.errorInfo.message : '',
+    typeof record.cause?.message === 'string' ? record.cause.message : '',
+  ]
+    .filter(Boolean)
+    .join(' | ');
+}
+
 function isFirebasePermissionError(err: unknown): boolean {
   const code = getFirebaseErrorCode(err).toLowerCase();
-  const message = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  const message = getFirebaseErrorMessage(err).toLowerCase();
   return (
+    code === '7' ||
+    code === '16' ||
+    code === '401' ||
+    code === '403' ||
     code.includes('insufficient-permission') ||
     code.includes('permission-denied') ||
+    code.includes('permission_denied') ||
+    code.includes('invalid-credential') ||
+    code.includes('unauthenticated') ||
     message.includes('permission_denied') ||
+    message.includes('permission-denied') ||
     message.includes('insufficient permission') ||
-    message.includes('caller does not have permission') ||
+    message.includes('insufficient-permission') ||
+    message.includes('caller does not have') ||
+    message.includes('does not have required permission') ||
     message.includes('iam') ||
     message.includes('serviceusage') ||
     message.includes('identitytoolkit.googleapis.com') ||
-    message.includes('forbidden')
+    message.includes('firestore.googleapis.com') ||
+    message.includes('has not been used in project') ||
+    message.includes('failed to fetch a valid google oauth2 access token') ||
+    message.includes('could not refresh access token') ||
+    message.includes('could not load the default credentials') ||
+    message.includes('unauthenticated') ||
+    message.includes('unauthorized') ||
+    message.includes('forbidden') ||
+    message.includes('403')
   );
 }
 
@@ -558,13 +610,23 @@ async function startServer() {
         });
         return;
       }
+      if (isFirebasePermissionError(err)) {
+        res.status(503).json({
+          ok: false,
+          code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
+          error: `Permissão IAM pendente na conta de serviço de execução no projeto ${firebaseProjectId}. Verifique os papéis "Usuário do Cloud Datastore", "Administrador do Firebase Authentication" e "Consumidor do Service Usage".`,
+        });
+        return;
+      }
       console.error(
         'Complete password change error:',
-        err instanceof Error ? err.message : err
+        code,
+        getFirebaseErrorMessage(err)
       );
+      const safeCodeHint = code && /^[a-zA-Z0-9/_.-]{1,64}$/.test(code) ? ` (${code})` : '';
       res.status(500).json({
         ok: false,
-        error: 'Não foi possível concluir a alteração de senha.',
+        error: `Não foi possível concluir a alteração de senha.${safeCodeHint}`,
       });
     }
   });
@@ -750,14 +812,36 @@ async function startServer() {
           resolvedAuthUid = authUser.uid;
           await adminAuth.updateUser(authUser.uid, { password: temporaryPassword });
         } else if (targetEmail && EMAIL_REGEX.test(targetEmail)) {
-          await adminAuth.createUser({
-            uid: targetUserId,
-            email: targetEmail,
-            password: temporaryPassword,
-            ...(targetName ? { displayName: targetName } : {}),
-            emailVerified: rawUserData?.emailVerified === true,
-          });
-          resolvedAuthUid = targetUserId;
+          try {
+            await adminAuth.createUser({
+              uid: targetUserId,
+              email: targetEmail,
+              password: temporaryPassword,
+              ...(targetName ? { displayName: targetName } : {}),
+              emailVerified: rawUserData?.emailVerified === true,
+            });
+            resolvedAuthUid = targetUserId;
+          } catch (createErr) {
+            const createCode = getFirebaseErrorCode(createErr);
+            if (createCode === 'auth/email-already-exists') {
+              const existingByEmail = await adminAuth.getUserByEmail(targetEmail);
+              if (existingByEmail.uid === callerUid) {
+                res.status(403).json({
+                  ok: false,
+                  error: 'Não é permitido definir senha temporária para sua própria conta administrativa.',
+                });
+                return;
+              }
+              resolvedAuthUid = existingByEmail.uid;
+              await adminAuth.updateUser(existingByEmail.uid, { password: temporaryPassword });
+            } else if (createCode === 'auth/uid-already-exists') {
+              const existingById = await adminAuth.getUser(targetUserId);
+              resolvedAuthUid = existingById.uid;
+              await adminAuth.updateUser(existingById.uid, { password: temporaryPassword });
+            } else {
+              throw createErr;
+            }
+          }
         } else {
           res.status(400).json({
             ok: false,
@@ -770,7 +854,7 @@ async function startServer() {
           res.status(503).json({
             ok: false,
             code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
-            error: `Permissão IAM "Administrador do Firebase Authentication" (roles/firebaseauth.admin) pendente na conta de serviço de execução no projeto ${firebaseProjectId}.`,
+            error: `Permissão IAM "Administrador do Firebase Authentication" (roles/firebaseauth.admin) pendente na conta de serviço de execução (em produção, o app publicado pode usar uma conta de serviço diferente da pré-visualização) no projeto ${firebaseProjectId}.`,
           });
           return;
         }
@@ -815,7 +899,7 @@ async function startServer() {
           res.status(503).json({
             ok: false,
             code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
-            error: `Permissão IAM "Usuário do Cloud Datastore" (roles/datastore.user) pendente na conta de serviço de execução no projeto ${firebaseProjectId}.`,
+            error: `Permissão IAM "Usuário do Cloud Datastore" (roles/datastore.user) pendente na conta de serviço de execução (em produção, o app publicado pode usar uma conta de serviço diferente da pré-visualização) no projeto ${firebaseProjectId}.`,
           });
           return;
         }
@@ -830,10 +914,10 @@ async function startServer() {
       });
     } catch (err) {
       const code = getFirebaseErrorCode(err);
-      if (code === 'auth/weak-password') {
+      if (code === 'auth/weak-password' || code === 'auth/invalid-password') {
         res.status(400).json({
           ok: false,
-          error: 'A senha temporária é muito fraca. Utilize pelo menos 6 caracteres.',
+          error: 'A senha temporária é muito fraca ou inválida. Utilize pelo menos 6 caracteres.',
         });
         return;
       }
@@ -844,13 +928,44 @@ async function startServer() {
         });
         return;
       }
+      if (code === 'auth/operation-not-allowed') {
+        res.status(400).json({
+          ok: false,
+          error: 'O provedor de login por E-mail e Senha não está ativado no Firebase Authentication deste projeto.',
+        });
+        return;
+      }
+      if (code === 'auth/too-many-requests') {
+        res.status(429).json({
+          ok: false,
+          error: 'Muitas solicitações seguidas no Firebase Authentication. Aguarde alguns minutos e tente novamente.',
+        });
+        return;
+      }
+      if (code === 'auth/invalid-uid') {
+        res.status(400).json({
+          ok: false,
+          error: 'O identificador deste usuário é incompatível com o Firebase Authentication.',
+        });
+        return;
+      }
+      if (isFirebasePermissionError(err)) {
+        res.status(503).json({
+          ok: false,
+          code: 'FIREBASE_ADMIN_PERMISSION_REQUIRED',
+          error: `Permissão IAM pendente na conta de serviço de execução em produção no projeto ${firebaseProjectId}. Verifique os papéis "Usuário do Cloud Datastore", "Administrador do Firebase Authentication" e "Consumidor do Service Usage".`,
+        });
+        return;
+      }
       console.error(
         'Admin set temporary password error:',
-        err instanceof Error ? err.message : err
+        code,
+        getFirebaseErrorMessage(err)
       );
+      const safeCodeHint = code && /^[a-zA-Z0-9/_.-]{1,64}$/.test(code) ? ` (${code})` : '';
       res.status(500).json({
         ok: false,
-        error: 'Não foi possível definir a senha temporária do usuário.',
+        error: `Não foi possível definir a senha temporária do usuário.${safeCodeHint}`,
       });
     }
   });
