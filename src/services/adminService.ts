@@ -418,6 +418,7 @@ class AdminService {
         mustChangePassword: true,
         passwordChangeRequestedAt: now,
         passwordChangeRequestedBy: requestedBy,
+        passwordHash: deleteField(),
       });
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${targetUser.id}`);
