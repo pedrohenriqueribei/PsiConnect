@@ -12,7 +12,6 @@ import {
   Lock,
   MapPin,
   Plus,
-  RefreshCw,
   Trash2,
   Unlock,
   User as UserIcon,
@@ -26,7 +25,9 @@ import {
   AgendaSlotItem,
   AgendaStatusFilter,
 } from '../../types/agenda';
-import { createInitialMockAgenda } from '../../data/mockAgenda';
+import { isProfessionalRole } from '../../types';
+import { useAuth } from '../../context/AuthContext';
+import { storage } from '../../services/storage';
 import { addLocalDaysYYYYMMDD, formatDateBR, getLocalDateYYYYMMDD } from '../../utils/dateUtils';
 
 interface AgendaPageProps {
@@ -117,26 +118,50 @@ function loadAgendaItems(): AgendaSlotItem[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as AgendaSlotItem[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+      if (Array.isArray(parsed)) {
+        return parsed.filter(item => item && typeof item.id === 'string' && !item.id.startsWith('mock-'));
       }
     }
   } catch {
-    // Fallback to initial mock data
+    // Fallback to empty agenda
   }
-  return createInitialMockAgenda();
+  return [];
 }
 
 export const AgendaPage: React.FC<AgendaPageProps> = ({
   embedded = false,
   professionalName,
 }) => {
+  const { user } = useAuth();
+  const isProf = Boolean(user && isProfessionalRole(user.role));
   const todayStr = useMemo(() => getLocalDateYYYYMMDD(), []);
 
   const [items, setItems] = useState<AgendaSlotItem[]>(() => loadAgendaItems());
+  const [firestoreAppointments, setFirestoreAppointments] = useState(() =>
+    user && isProfessionalRole(user.role) ? storage.getAppointments(user.id, 'psychologist') : []
+  );
+  const [availabilitySlots, setAvailabilitySlots] = useState(() =>
+    user && isProfessionalRole(user.role) ? storage.getAvailabilitySlots(user.id) : []
+  );
+  const [confirmedFirestoreIds, setConfirmedFirestoreIds] = useState<Record<string, boolean>>({});
   const [periodView, setPeriodView] = useState<AgendaPeriodView>('day');
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
   const [statusFilter, setStatusFilter] = useState<AgendaStatusFilter>('all');
+
+  useEffect(() => {
+    if (!user || !isProf) {
+      setFirestoreAppointments([]);
+      setAvailabilitySlots([]);
+      return;
+    }
+    const sync = () => {
+      setFirestoreAppointments(storage.getAppointments(user.id, 'psychologist'));
+      setAvailabilitySlots(storage.getAvailabilitySlots(user.id));
+    };
+    sync();
+    const unsub = storage.subscribe(sync);
+    return () => unsub();
+  }, [user, isProf]);
 
   // Toast feedback
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -214,17 +239,79 @@ export const AgendaPage: React.FC<AgendaPageProps> = ({
 
   // Period computation
   const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate]);
+  const visibleDates = useMemo(
+    () => (periodView === 'day' ? [selectedDate] : weekDays),
+    [periodView, selectedDate, weekDays]
+  );
 
   const periodItems = useMemo(() => {
-    if (periodView === 'day') {
-      return items.filter(i => i.date === selectedDate).sort(sortByStartTime);
+    const dateSet = new Set(visibleDates);
+
+    // 1. Itens locais criados/gerenciados na página
+    const localInPeriod = items.filter(i => dateSet.has(i.date));
+
+    // 2. Agendamentos reais do profissional autenticado
+    const realAppointments: AgendaSlotItem[] = firestoreAppointments
+      .filter(apt => apt.status !== 'cancelled' && dateSet.has(apt.date))
+      .map(apt => ({
+        id: apt.id,
+        date: apt.date,
+        startTime: apt.time,
+        endTime: apt.endTime,
+        status:
+          apt.status === 'completed'
+            ? 'completed'
+            : confirmedFirestoreIds[apt.id]
+            ? 'confirmed'
+            : 'scheduled',
+        clientName: apt.patientName,
+        clientPhone: apt.patientPhone,
+        clientEmail: apt.patientEmail,
+        service: apt.isSocial ? 'Atendimento Social' : 'Atendimento Clínico',
+        modality: apt.meetingType === 'external' || apt.meetingType === 'native' ? 'online' : 'presencial',
+        notes: apt.notesFromPatient,
+      }));
+
+    const occupiedKeys = new Set<string>();
+    for (const item of [...localInPeriod, ...realAppointments]) {
+      occupiedKeys.add(`${item.date}|${item.startTime}`);
     }
-    const daySet = new Set(weekDays);
-    return items.filter(i => daySet.has(i.date)).sort((a, b) => {
+
+    // 3. Horários vagos vindos da grade de disponibilidade configurada pelo profissional
+    const generatedAvailable: AgendaSlotItem[] = [];
+    if (isProf && availabilitySlots.length > 0) {
+      for (const dateStr of visibleDates) {
+        const dow = parseLocalDate(dateStr).getDay();
+        for (const slot of availabilitySlots) {
+          if (!slot.isActive || slot.dayOfWeek !== dow) continue;
+          if (slot.startDate && dateStr < slot.startDate) continue;
+          if (slot.endDate && dateStr > slot.endDate) continue;
+          const key = `${dateStr}|${slot.startTime}`;
+          if (occupiedKeys.has(key)) continue;
+          occupiedKeys.add(key);
+          generatedAvailable.push({
+            id: `slot-${slot.id}-${dateStr}`,
+            date: dateStr,
+            startTime: slot.startTime,
+            endTime: slot.endTime,
+            status: 'available',
+          });
+        }
+      }
+    }
+
+    return [...localInPeriod, ...realAppointments, ...generatedAvailable].sort((a, b) => {
       if (a.date !== b.date) return a.date.localeCompare(b.date);
       return sortByStartTime(a, b);
     });
-  }, [items, periodView, selectedDate, weekDays]);
+  }, [
+    items,
+    visibleDates,
+    firestoreAppointments,
+    confirmedFirestoreIds,
+    isProf,
+    availabilitySlots,
+  ]);
 
   // KPI counts for current period
   const summaryCounts = useMemo(() => {
@@ -366,11 +453,16 @@ export const AgendaPage: React.FC<AgendaPageProps> = ({
   };
 
   const handleConfirmAppointment = (item: AgendaSlotItem) => {
-    setItems(prev =>
-      prev.map(i =>
-        i.id === item.id ? { ...i, status: 'confirmed', updatedAt: new Date().toISOString() } : i
-      )
-    );
+    const isFirestoreApt = firestoreAppointments.some(a => a.id === item.id);
+    if (isFirestoreApt) {
+      setConfirmedFirestoreIds(prev => ({ ...prev, [item.id]: true }));
+    } else {
+      setItems(prev =>
+        prev.map(i =>
+          i.id === item.id ? { ...i, status: 'confirmed', updatedAt: new Date().toISOString() } : i
+        )
+      );
+    }
     setSelectedScheduledItem(null);
     showToast(`Atendimento de ${item.clientName} confirmado.`);
   };
@@ -385,45 +477,61 @@ export const AgendaPage: React.FC<AgendaPageProps> = ({
     const oldDate = selectedScheduledItem.date;
     const oldStart = selectedScheduledItem.startTime;
     const oldEnd = selectedScheduledItem.endTime;
+    const isFirestoreApt = firestoreAppointments.some(a => a.id === selectedScheduledItem.id);
 
-    setItems(prev => {
-      // Remove any vacant slot at the target destination
-      const next = prev.filter(
-        i =>
-          !(
-            i.status === 'available' &&
-            i.date === rescheduleDate &&
-            i.startTime === rescheduleStart
-          )
-      );
+    if (isFirestoreApt) {
+      storage.updateAppointmentStatus(selectedScheduledItem.id, 'cancelled');
+      setItems(prev => [
+        ...prev.filter(
+          i => !(i.status === 'available' && i.date === rescheduleDate && i.startTime === rescheduleStart)
+        ),
+        {
+          ...selectedScheduledItem,
+          id: `apt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          date: rescheduleDate,
+          startTime: rescheduleStart,
+          endTime: rescheduleEnd,
+          status: 'scheduled',
+          updatedAt: new Date().toISOString(),
+        },
+      ]);
+    } else {
+      setItems(prev => {
+        const next = prev.filter(
+          i =>
+            !(
+              i.status === 'available' &&
+              i.date === rescheduleDate &&
+              i.startTime === rescheduleStart
+            )
+        );
 
-      // Update the appointment
-      const updated = next.map(i =>
-        i.id === selectedScheduledItem.id
-          ? {
-              ...i,
-              date: rescheduleDate,
-              startTime: rescheduleStart,
-              endTime: rescheduleEnd,
-              status: 'scheduled' as const,
-              updatedAt: new Date().toISOString(),
-            }
-          : i
-      );
+        const updated = next.map(i =>
+          i.id === selectedScheduledItem.id
+            ? {
+                ...i,
+                date: rescheduleDate,
+                startTime: rescheduleStart,
+                endTime: rescheduleEnd,
+                status: 'scheduled' as const,
+                updatedAt: new Date().toISOString(),
+              }
+            : i
+        );
 
-      // Release original time as available if date/time changed
-      if (oldDate !== rescheduleDate || oldStart !== rescheduleStart) {
-        updated.push({
-          id: `vago-${oldDate}-${oldStart}-${Date.now()}`,
-          date: oldDate,
-          startTime: oldStart,
-          endTime: oldEnd,
-          status: 'available',
-        });
-      }
+        if (oldDate !== rescheduleDate || oldStart !== rescheduleStart) {
+          updated.push({
+            id: `vago-${oldDate}-${oldStart}-${Date.now()}`,
+            date: oldDate,
+            startTime: oldStart,
+            endTime: oldEnd,
+            status: 'available',
+          });
+        }
 
-      return updated;
-    });
+        return updated;
+      });
+    }
 
     setSelectedScheduledItem(null);
     showToast(`Remarcado para ${formatDateBR(rescheduleDate)} às ${rescheduleStart}.`);
@@ -432,18 +540,23 @@ export const AgendaPage: React.FC<AgendaPageProps> = ({
   const handleCompleteAppointment = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedScheduledItem) return;
-    setItems(prev =>
-      prev.map(i =>
-        i.id === selectedScheduledItem.id
-          ? {
-              ...i,
-              status: 'completed',
-              notes: completeNotes.trim() || i.notes,
-              updatedAt: new Date().toISOString(),
-            }
-          : i
-      )
-    );
+    const isFirestoreApt = firestoreAppointments.some(a => a.id === selectedScheduledItem.id);
+    if (isFirestoreApt) {
+      storage.updateAppointmentStatus(selectedScheduledItem.id, 'completed');
+    } else {
+      setItems(prev =>
+        prev.map(i =>
+          i.id === selectedScheduledItem.id
+            ? {
+                ...i,
+                status: 'completed',
+                notes: completeNotes.trim() || i.notes,
+                updatedAt: new Date().toISOString(),
+              }
+            : i
+        )
+      );
+    }
     setSelectedScheduledItem(null);
     showToast(`Atendimento de ${selectedScheduledItem.clientName} concluído.`);
   };
@@ -451,22 +564,40 @@ export const AgendaPage: React.FC<AgendaPageProps> = ({
   const handleCancelAppointment = (keepSlotAvailable: boolean) => {
     if (!selectedScheduledItem) return;
     const clientName = selectedScheduledItem.clientName || 'Cliente';
-    setItems(prev => {
+    const isFirestoreApt = firestoreAppointments.some(a => a.id === selectedScheduledItem.id);
+
+    if (isFirestoreApt) {
+      storage.updateAppointmentStatus(selectedScheduledItem.id, 'cancelled');
       if (keepSlotAvailable) {
-        return prev.map(i =>
-          i.id === selectedScheduledItem.id
-            ? {
-                id: `vago-${i.date}-${i.startTime}-${Date.now()}`,
-                date: i.date,
-                startTime: i.startTime,
-                endTime: i.endTime,
-                status: 'available',
-              }
-            : i
-        );
+        setItems(prev => [
+          ...prev,
+          {
+            id: `vago-${selectedScheduledItem.date}-${selectedScheduledItem.startTime}-${Date.now()}`,
+            date: selectedScheduledItem.date,
+            startTime: selectedScheduledItem.startTime,
+            endTime: selectedScheduledItem.endTime,
+            status: 'available',
+          },
+        ]);
       }
-      return prev.filter(i => i.id !== selectedScheduledItem.id);
-    });
+    } else {
+      setItems(prev => {
+        if (keepSlotAvailable) {
+          return prev.map(i =>
+            i.id === selectedScheduledItem.id
+              ? {
+                  id: `vago-${i.date}-${i.startTime}-${Date.now()}`,
+                  date: i.date,
+                  startTime: i.startTime,
+                  endTime: i.endTime,
+                  status: 'available',
+                }
+              : i
+          );
+        }
+        return prev.filter(i => i.id !== selectedScheduledItem.id);
+      });
+    }
     setSelectedScheduledItem(null);
     showToast(
       keepSlotAvailable
@@ -484,18 +615,22 @@ export const AgendaPage: React.FC<AgendaPageProps> = ({
   const handleBlockAvailableSlot = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedAvailableSlot) return;
-    setItems(prev =>
-      prev.map(i =>
-        i.id === selectedAvailableSlot.id
-          ? {
-              ...i,
-              status: 'blocked',
-              blockReason: blockReasonInput.trim() || 'Horário bloqueado',
-              updatedAt: new Date().toISOString(),
-            }
-          : i
-      )
-    );
+    const isGeneratedSlot = selectedAvailableSlot.id.startsWith('slot-');
+    setItems(prev => {
+      const blockedItem: AgendaSlotItem = {
+        id: isGeneratedSlot ? `blocked-${Date.now()}` : selectedAvailableSlot.id,
+        date: selectedAvailableSlot.date,
+        startTime: selectedAvailableSlot.startTime,
+        endTime: selectedAvailableSlot.endTime,
+        status: 'blocked',
+        blockReason: blockReasonInput.trim() || 'Horário bloqueado',
+        updatedAt: new Date().toISOString(),
+      };
+      if (isGeneratedSlot) {
+        return [...prev, blockedItem];
+      }
+      return prev.map(i => (i.id === selectedAvailableSlot.id ? blockedItem : i));
+    });
     setSelectedAvailableSlot(null);
     showToast(`Horário ${selectedAvailableSlot.startTime} – ${selectedAvailableSlot.endTime} bloqueado.`);
   };
@@ -539,14 +674,6 @@ export const AgendaPage: React.FC<AgendaPageProps> = ({
     setSelectedCompletedItem(prev => (prev ? { ...prev, notes: trimmed || undefined } : null));
     setEditingCompletedNotes(false);
     showToast('Observações do atendimento atualizadas.');
-  };
-
-  const handleResetDemoData = () => {
-    const fresh = createInitialMockAgenda();
-    setItems(fresh);
-    setSelectedDate(todayStr);
-    setStatusFilter('all');
-    showToast('Agenda restaurada para os dados de demonstração.');
   };
 
   // Available slots for quick reschedule suggestion
@@ -659,15 +786,6 @@ export const AgendaPage: React.FC<AgendaPageProps> = ({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={handleResetDemoData}
-              title="Restaurar dados iniciais de exemplo"
-              className="inline-flex items-center gap-1.5 px-3 py-2.5 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Restaurar exemplo</span>
-            </button>
             <button
               type="button"
               onClick={() => openNewAppointmentModal({ date: selectedDate })}
