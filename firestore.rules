@@ -1238,5 +1238,54 @@ service cloud.firestore {
         && isValidId(mediaId)
         && (resource.data.ownerId == request.auth.uid || isAdmin());
     }
+
+    // =========================================================================
+    // 25. /professionalPatients/{patientId} (Professional-Managed Patients)
+    // =========================================================================
+    function isValidProfessionalPatientSchema(data, patientId) {
+      let allowedKeys = [
+        'id', 'professionalId', 'fullName', 'phone', 'phoneDigits',
+        'email', 'birthDate', 'notes', 'status', 'createdAt', 'updatedAt'
+      ];
+      return data.keys().hasAll([
+          'id', 'professionalId', 'fullName', 'phone', 'phoneDigits',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == patientId
+        && data.professionalId is string && data.professionalId.size() >= 1 && data.professionalId.size() <= 128
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120
+        && data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 25
+        && data.phoneDigits is string && data.phoneDigits.size() >= 10 && data.phoneDigits.size() <= 15
+        && isSafeOptionalString(data, 'email', 150)
+        && isSafeOptionalString(data, 'birthDate', 10)
+        && isSafeOptionalString(data, 'notes', 2000)
+        && data.status in ['active', 'inactive']
+        && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 60
+        && data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 60;
+    }
+
+    match /professionalPatients/{patientId} {
+      allow get: if isSignedIn() && (
+        resource.data.professionalId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.professionalId == request.auth.uid || isAdmin()
+      );
+      allow create: if isSignedIn()
+        && isValidId(patientId)
+        && isValidProfessionalPatientSchema(request.resource.data, patientId)
+        && request.resource.data.professionalId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(patientId)
+        && isValidProfessionalPatientSchema(request.resource.data, patientId)
+        && resource.data.professionalId == request.auth.uid
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.professionalId == resource.data.professionalId
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isSignedIn()
+        && isValidId(patientId)
+        && (resource.data.professionalId == request.auth.uid || isAdmin());
+    }
   }
 }

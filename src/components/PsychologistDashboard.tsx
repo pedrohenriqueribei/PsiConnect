@@ -25,9 +25,15 @@ import { PsychologicalRecordModule } from './psychologicalRecord/PsychologicalRe
 import { PatientJourneyD3Chart } from './psychologicalRecord/PatientJourneyD3Chart';
 import { ClinicalFormsModule } from './clinicalForms/ClinicalFormsModule';
 import { AgendaPage } from './agenda/AgendaPage';
+import { MyPatientsPage } from './patients/MyPatientsPage';
 import { PsychologicalRecord } from '../types/psychologicalRecord';
+import { ProfessionalPatient } from '../types/professionalPatient';
 import { psychologicalRecordStorage } from '../services/psychologicalRecordStorage';
 import { clinicalFormStorage } from '../services/clinicalFormStorage';
+import {
+  professionalPatientStorage,
+  buildUnifiedProfessionalPatients,
+} from '../services/professionalPatientStorage';
 import { maskPhone, formatDateBR } from '../utils/maskUtils';
 import { getLocalDateYYYYMMDD } from '../utils/dateUtils';
 import {
@@ -78,25 +84,34 @@ import {
 interface PsychologistDashboardProps {
   onJoinRoom: (appointment: Appointment) => void;
   onViewPublicProfile?: () => void;
+  onViewPatientDetails?: (patientId: string) => void;
+  initialTargetPatientId?: string;
   activeSubTab?: string;
   navNonce?: number;
+  onNavigateSubTab?: (tab: string) => void;
 }
 
 export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
   onJoinRoom,
   onViewPublicProfile,
+  onViewPatientDetails,
+  initialTargetPatientId,
   activeSubTab = 'agenda',
   navNonce = 0,
+  onNavigateSubTab,
 }) => {
   const { user, updateProfile } = useAuth();
   const [currentTab, setCurrentTab] = useState<
-    'agenda' | 'availability' | 'records' | 'matching' | 'profile' | 'journey' | 'forms'
+    'agenda' | 'patients' | 'availability' | 'records' | 'matching' | 'profile' | 'journey' | 'forms'
   >((activeSubTab as any) || 'agenda');
   const [mobileNavLayout, setMobileNavLayout] = useState<'pills' | 'grid'>('grid');
-  const [selectedProntuarioPatientId, setSelectedProntuarioPatientId] = useState<string | undefined>(undefined);
+  const [selectedProntuarioPatientId, setSelectedProntuarioPatientId] = useState<string | undefined>(
+    initialTargetPatientId
+  );
   const [selectedJourneyPatientId, setSelectedJourneyPatientId] = useState<string | undefined>(undefined);
   const tabSectionRef = React.useRef<HTMLDivElement>(null);
   const shouldScrollToSectionRef = React.useRef(false);
+  const preserveRecordPatientIdRef = React.useRef(false);
 
   const scrollToTabSection = React.useCallback(() => {
     const el = tabSectionRef.current;
@@ -127,7 +142,7 @@ export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
   }, [currentTab, scrollToTabSection]);
 
   const handleQuickNavSelect = (
-    tabId: 'agenda' | 'availability' | 'records' | 'matching' | 'profile' | 'journey' | 'forms'
+    tabId: 'agenda' | 'patients' | 'availability' | 'records' | 'matching' | 'profile' | 'journey' | 'forms'
   ) => {
     if (tabId === 'records') setSelectedProntuarioPatientId(undefined);
     if (tabId === currentTab) {
@@ -138,6 +153,7 @@ export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
     }
     shouldScrollToSectionRef.current = true;
     setCurrentTab(tabId);
+    onNavigateSubTab?.(tabId);
   };
 
   // Unread forms count for real-time notification badge
@@ -169,11 +185,40 @@ export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
     return () => unsubscribe();
   }, [user?.id]);
 
+  // Manually registered patients for "Meus Pacientes" & "Pessoas Atendidas"
+  const [manualPatients, setManualPatients] = useState<ProfessionalPatient[]>(() =>
+    user?.id ? professionalPatientStorage.getPatientsByProfessional(user.id) : []
+  );
+
   React.useEffect(() => {
-    const validTabs = ['agenda', 'availability', 'records', 'matching', 'profile', 'journey', 'forms'];
+    const profId = user?.id || '';
+    setManualPatients(profId ? professionalPatientStorage.getPatientsByProfessional(profId) : []);
+
+    const unsubscribe = professionalPatientStorage.subscribe(allManual => {
+      const filtered = profId ? allManual.filter(p => p.professionalId === profId) : [];
+      setManualPatients(filtered);
+    });
+    return () => unsubscribe();
+  }, [user?.id]);
+
+  React.useEffect(() => {
+    if (initialTargetPatientId) {
+      preserveRecordPatientIdRef.current = true;
+      setSelectedProntuarioPatientId(initialTargetPatientId);
+    }
+  }, [initialTargetPatientId, navNonce]);
+
+  React.useEffect(() => {
+    const validTabs = ['agenda', 'patients', 'availability', 'records', 'matching', 'profile', 'journey', 'forms'];
     if (activeSubTab && validTabs.includes(activeSubTab)) {
       if (navNonce > 0) {
-        if (activeSubTab === 'records') setSelectedProntuarioPatientId(undefined);
+        if (activeSubTab === 'records') {
+          if (preserveRecordPatientIdRef.current) {
+            preserveRecordPatientIdRef.current = false;
+          } else {
+            setSelectedProntuarioPatientId(undefined);
+          }
+        }
         shouldScrollToSectionRef.current = true;
       }
       setCurrentTab(activeSubTab as any);
@@ -521,7 +566,11 @@ export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
   // KPIs
   const todayStr = getLocalDateYYYYMMDD();
   const todayApts = appointments.filter(a => a.date === todayStr && a.status === 'scheduled');
-  const uniquePatients = new Set(appointments.map(a => a.patientId)).size;
+  const unifiedPatients = React.useMemo(
+    () => buildUnifiedProfessionalPatients(appointments, manualPatients, psychologicalRecords),
+    [appointments, manualPatients, psychologicalRecords]
+  );
+  const uniquePatients = unifiedPatients.length;
   const userSlots = user ? storage.getAvailabilitySlots(user.id) : [];
   const activeSlots = userSlots.filter(s => s.isActive).length;
   const activeSocialSlots = userSlots.filter(s => s.isActive && s.isSocial).length;
@@ -1025,14 +1074,32 @@ export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
           </span>
         </div>
 
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
+        <button
+          type="button"
+          onClick={() => handleQuickNavSelect('patients')}
+          aria-label={`Abrir Meus Pacientes (${uniquePatients} cadastrados)`}
+          className={`group text-left bg-white dark:bg-slate-900 p-5 rounded-2xl border shadow-xs transition-all duration-200 cursor-pointer hover:-translate-y-0.5 hover:shadow-md focus:outline-hidden focus:ring-2 focus:ring-sky-500/40 ${
+            currentTab === 'patients'
+              ? 'border-sky-500 ring-2 ring-sky-500/20 dark:border-sky-500'
+              : 'border-slate-200 dark:border-slate-800 hover:border-sky-400 dark:hover:border-sky-600'
+          }`}
+        >
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
-            <span className="text-xs font-medium">Pessoas Atendidas</span>
-            <Users className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+            <span className="text-xs font-medium group-hover:text-sky-700 dark:group-hover:text-sky-400 transition-colors">
+              Pessoas Atendidas
+            </span>
+            <div className="flex items-center gap-1">
+              <Users className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+              <ChevronRight className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 group-hover:text-sky-600 dark:group-hover:text-sky-400 group-hover:translate-x-0.5 transition-all" />
+            </div>
           </div>
-          <span className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">{uniquePatients}</span>
-          <span className="block text-[11px] text-slate-400 dark:text-slate-500 mt-1">Pacientes / assessorados cadastrados</span>
-        </div>
+          <span className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums block">
+            {uniquePatients}
+          </span>
+          <span className="block text-[11px] text-slate-400 dark:text-slate-500 mt-1 group-hover:text-slate-500 dark:group-hover:text-slate-400 transition-colors">
+            Pacientes / assessorados cadastrados
+          </span>
+        </button>
 
         <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-xs">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 mb-2">
@@ -1072,6 +1139,28 @@ export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
       {/* Tab 1: Agenda de Consultas */}
       {currentTab === 'agenda' && (
         <AgendaPage embedded={true} professionalName={user?.name} />
+      )}
+
+      {/* Tab Meus Pacientes */}
+      {currentTab === 'patients' && (
+        <MyPatientsPage
+          professionalId={user?.id || ''}
+          patients={unifiedPatients}
+          isPastor={pType === 'pastor'}
+          onBackToDashboard={() => handleQuickNavSelect('agenda')}
+          onViewDetails={patientId => {
+            if (onViewPatientDetails) {
+              onViewPatientDetails(patientId);
+            }
+          }}
+          onOpenRecord={patientId => {
+            preserveRecordPatientIdRef.current = true;
+            setSelectedProntuarioPatientId(patientId);
+            shouldScrollToSectionRef.current = true;
+            setCurrentTab('records');
+            onNavigateSubTab?.('records');
+          }}
+        />
       )}
 
       {/* Tab 2: Gestão de Disponibilidade */}

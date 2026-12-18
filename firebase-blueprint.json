@@ -182,6 +182,25 @@
       },
       "required": ["id", "appointmentId", "psychologistId", "patientId", "date", "time", "status", "updatedAt"]
     },
+    "ProfessionalPatient": {
+      "title": "ProfessionalPatient",
+      "description": "Patient or counselee manually registered by a professional, isolated per professionalId",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "professionalId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 10, "maxLength": 25 },
+        "phoneDigits": { "type": "string", "minLength": 10, "maxLength": 15 },
+        "email": { "type": "string", "maxLength": 150 },
+        "birthDate": { "type": "string", "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "professionalId", "fullName", "phone", "phoneDigits", "status", "createdAt", "updatedAt"]
+    },
     "MedicalRecord": {
       "title": "MedicalRecord",
       "description": "Confidential electronic patient health or pastoral counseling record managed by the professional",
@@ -652,6 +671,10 @@
     "/media/{mediaId}": {
       "schema": "MediaAsset",
       "description": "Publicly readable, owner-created immutable image assets served via /api/media/:mediaId"
+    },
+    "/professionalPatients/{patientId}": {
+      "schema": "ProfessionalPatient",
+      "description": "Patients manually registered by professionals, strictly isolated to their owning professionalId"
     }
   }
 }
