@@ -409,7 +409,7 @@
         "date": { "type": "string", "maxLength": 10 },
         "timestamp": { "type": "string" },
         "mood": { "type": "number" },
-        "energy": { "type": "number" },
+        "energy": { "type": "string", "enum": ["low", "moderate", "high"] },
         "feelings": { "type": "array" },
         "factors": { "type": "array" },
         "note": { "type": "string", "maxLength": 2000 },

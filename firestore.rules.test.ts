@@ -195,6 +195,7 @@ describe('PsiConnect Firestore Rules Static Security & Dirty Dozen Verification'
     expect(rulesContent).toContain('resource.data.professionalId == request.auth.uid');
     expect(rulesContent).toContain('match /moodEntries/{entryId}');
     expect(rulesContent).toContain('resource.data.patientId == request.auth.uid');
+    expect(rulesContent).toContain("data.energy in ['low', 'moderate', 'high']");
   });
 
   it('verifies all 12 Dirty Dozen adversarial definitions expect PERMISSION_DENIED', () => {
@@ -294,8 +295,8 @@ describe.runIf(hasEmulator)('PsiConnect Live Firestore Emulator Dirty Dozen Suit
     );
   });
 
-  it('blocks plaintext answers on formSubmissions and cross-user moodEntries access in live emulator', async () => {
-    const { assertFails } = await import('@firebase/rules-unit-testing');
+  it('allows owner moodEntries writes with string energy level and blocks cross-user access in live emulator', async () => {
+    const { assertFails, assertSucceeds } = await import('@firebase/rules-unit-testing');
     const patDb = testEnv.authenticatedContext('pat_lucas').firestore();
 
     await assertFails(
@@ -309,6 +310,20 @@ describe.runIf(hasEmulator)('PsiConnect Live Firestore Emulator Dirty Dozen Suit
         encryptedPayload: 'v1:aes256gcm:deadbeef',
         answers: [{ questionId: 'q1', value: 'leaked' }],
         isReadByProfessional: false,
+      })
+    );
+
+    await assertSucceeds(
+      patDb.collection('moodEntries').doc('mood_pat_lucas_2026-12-18').set({
+        id: 'mood_pat_lucas_2026-12-18',
+        patientId: 'pat_lucas',
+        date: '2026-12-18',
+        timestamp: '2026-12-18T12:00:00Z',
+        mood: 4,
+        energy: 'moderate',
+        feelings: ['Em Paz'],
+        factors: ['Sono'],
+        createdAt: '2026-12-18T12:00:00Z',
       })
     );
 

@@ -194,27 +194,37 @@ class MoodTrackerStorage {
     );
 
     const now = new Date().toISOString();
+    const normalizedPayload = {
+      ...entry,
+      date: entry.date.slice(0, 10),
+      timestamp: (entry.timestamp || now).slice(0, 60),
+      energy: entry.energy || 'moderate',
+      feelings: Array.isArray(entry.feelings) ? entry.feelings.slice(0, 30) : [],
+      factors: Array.isArray(entry.factors) ? entry.factors.slice(0, 30) : [],
+      note: typeof entry.note === 'string' && entry.note.trim() ? entry.note.trim().slice(0, 2000) : undefined,
+    };
+
     let saved: MoodEntry;
 
     if (existingIndex >= 0) {
       saved = stripUndefinedDeep({
         ...this.entriesCache[existingIndex],
-        ...entry,
+        ...normalizedPayload,
         updatedAt: now,
       });
       this.entriesCache = this.entriesCache.map((item, idx) => (idx === existingIndex ? saved : item));
     } else {
       saved = stripUndefinedDeep({
-        id: entry.id || `mood_${entry.patientId}_${entry.date}`,
+        id: entry.id || `mood_${entry.patientId}_${normalizedPayload.date}`,
         createdAt: now,
-        ...entry,
+        ...normalizedPayload,
       });
       this.entriesCache = [...this.entriesCache, saved];
     }
 
     this.notify();
 
-    setDoc(doc(db, 'moodEntries', saved.id), saved, { merge: true }).catch(err => {
+    setDoc(doc(db, 'moodEntries', saved.id), saved).catch(err => {
       handleFirestoreError(err, OperationType.WRITE, `moodEntries/${saved.id}`);
     });
 

@@ -965,8 +965,16 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'patientId', 'date', 'timestamp', 'mood', 'energy', 'feelings', 'factors', 'createdAt'])
         && data.keys().hasOnly(allowedKeys)
         && data.id == entryId
+        && data.patientId is string && data.patientId.size() >= 1 && data.patientId.size() <= 128
+        && data.date is string && data.date.size() == 10
+        && data.timestamp is string && data.timestamp.size() >= 1 && data.timestamp.size() <= 60
+        && data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 60
+        && isSafeOptionalString(data, 'updatedAt', 60)
         && data.mood is int && data.mood >= 1 && data.mood <= 5
-        && data.energy is int && data.energy >= 1 && data.energy <= 5
+        && (
+          data.energy in ['low', 'moderate', 'high']
+          || (data.energy is int && data.energy >= 1 && data.energy <= 5)
+        )
         && data.feelings is list && data.feelings.size() <= 30
         && data.factors is list && data.factors.size() <= 30
         && isSafeOptionalString(data, 'note', 2000);
