@@ -284,6 +284,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(prev => {
           if (!prev || prev.id !== latest.id || prev.role === 'admin' || prev.isAdmin) return prev;
           const merged = { ...latest, emailVerified: currentFb.emailVerified };
+          if (JSON.stringify(prev) === JSON.stringify(merged)) {
+            return prev;
+          }
           if (prev.role !== merged.role) {
             roleChanged = true;
             nextMerged = merged;

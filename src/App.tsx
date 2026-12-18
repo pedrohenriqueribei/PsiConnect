@@ -58,9 +58,6 @@ const AdminPortal = lazy(() =>
 const ChangePasswordPage = lazy(() =>
   import('./components/ChangePasswordPage').then(m => ({ default: m.ChangePasswordPage }))
 );
-const AgendaPage = lazy(() =>
-  import('./components/agenda/AgendaPage').then(m => ({ default: m.AgendaPage }))
-);
 
 const isAdminPathname = (pathname: string): boolean => {
   const clean = pathname.replace(/\/+$/, '').toLowerCase() || '/';
@@ -127,7 +124,7 @@ const PATIENT_TABS = new Set([
   'change-password',
 ]);
 
-const PUBLIC_TABS = new Set(['home', 'catalog', 'agenda', 'contact', 'public-profile', 'login']);
+const PUBLIC_TABS = new Set(['home', 'catalog', 'contact', 'public-profile', 'login']);
 
 const extractProfessionalIdFromPath = (pathname: string): string | null => {
   const match = pathname.match(/^\/profissional\/([^/?#]+)/i);
@@ -1004,9 +1001,7 @@ const MainApp: React.FC<{ platformConfig: PlatformConfig }> = ({ platformConfig 
             )
           ) : (
             <>
-              {activeTab === 'agenda' ? (
-                <AgendaPage />
-              ) : activeTab === 'catalog' ? (
+              {activeTab === 'catalog' ? (
                 <PatientDashboard
                   onJoinRoom={apt => setActiveRoomAppointment(apt)}
                   onOpenAuth={handleOpenLogin}

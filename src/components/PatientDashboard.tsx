@@ -72,14 +72,18 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
   }, [activeSubTab, navNonce]);
 
   React.useEffect(() => {
-    if (!user) return;
-    const unsub = clinicalFormStorage.subscribe(() => {
+    const syncForms = () => {
       setPendingFormsCount(
-        clinicalFormStorage.getDispatchesByPatient(user.id).filter(d => d.status === 'pending').length
+        user?.id
+          ? clinicalFormStorage.getDispatchesByPatient(user.id).filter(d => d.status === 'pending').length
+          : 0
       );
-    });
+    };
+    syncForms();
+    if (!user?.id) return;
+    const unsub = clinicalFormStorage.subscribe(syncForms);
     return () => unsub();
-  }, [user]);
+  }, [user?.id]);
 
   // All Professionals from storage with real-time Firestore sync
   const [professionals, setProfessionals] = useState<User[]>(() =>
@@ -95,15 +99,30 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
   );
 
   React.useEffect(() => {
-    const unsubscribe = storage.subscribe(() => {
+    const sync = () => {
       setProfessionals(storage.getProfessionals());
-      if (user) {
+      if (user?.id) {
         setAppointments(storage.getAppointments(user.id, 'patient'));
         setInvites(storage.getPatientInvitesForPatient(user.id));
+      } else {
+        setAppointments([]);
+        setInvites([]);
       }
-    });
+    };
+    sync();
+    const unsubscribe = storage.subscribe(sync);
+    if (user?.id) {
+      void storage.fetchAppointmentsForUser(user.id, 'patient').catch(() => {});
+    }
     return () => unsubscribe();
-  }, [user]);
+  }, [user?.id]);
+
+  React.useEffect(() => {
+    if (currentTab === 'appointments' && user?.id) {
+      setAppointments(storage.getAppointments(user.id, 'patient'));
+      void storage.fetchAppointmentsForUser(user.id, 'patient').catch(() => {});
+    }
+  }, [currentTab, user?.id]);
   // Care category filter: 'all' | 'therapy' | 'biblical'
   const [categoryFilter, setCategoryFilter] = useState<'all' | CareCategory>('all');
   // Specific professional type filter: 'all' | ProfessionalType
@@ -684,14 +703,26 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
             </div>
           ) : (
             <div className="space-y-4">
-              {appointments.map(apt => {
+              {[...appointments]
+                .sort((a, b) => {
+                  const order = { in_progress: 0, scheduled: 1, completed: 2, cancelled: 3 };
+                  const statusDiff = (order[a.status] ?? 4) - (order[b.status] ?? 4);
+                  if (statusDiff !== 0) return statusDiff;
+                  const aKey = `${a.date}T${a.time}`;
+                  const bKey = `${b.date}T${b.time}`;
+                  return a.status === 'scheduled' || a.status === 'in_progress'
+                    ? aKey.localeCompare(bKey)
+                    : bKey.localeCompare(aKey);
+                })
+                .map(apt => {
                 const isToday = apt.date === todayStr;
+                const profInitial = apt.psychologistName?.charAt(0) || 'P';
 
                 return (
                   <div
                     key={apt.id}
                     className={`p-5 rounded-xl border transition-all ${
-                      isToday && apt.status === 'scheduled'
+                      isToday && (apt.status === 'scheduled' || apt.status === 'in_progress')
                         ? 'bg-sky-50/50 dark:bg-sky-950/40 border-sky-300 dark:border-sky-800 shadow-xs'
                         : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
                     }`}
@@ -707,7 +738,7 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
                           />
                         ) : (
                           <div className="w-12 h-12 rounded-xl bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 font-bold flex items-center justify-center text-sm">
-                            {apt.psychologistName.charAt(0)}
+                            {profInitial}
                           </div>
                         )}
                         <div>
@@ -724,10 +755,20 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
                               className={`text-[10px] font-semibold px-2 py-0.5 rounded ${
                                 apt.status === 'scheduled'
                                   ? 'bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300'
+                                  : apt.status === 'in_progress'
+                                  ? 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300'
+                                  : apt.status === 'cancelled'
+                                  ? 'bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-300'
                                   : 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300'
                               }`}
                             >
-                              {apt.status === 'scheduled' ? 'Agendada' : 'Realizada'}
+                              {apt.status === 'scheduled'
+                                ? 'Agendada'
+                                : apt.status === 'in_progress'
+                                ? 'Em andamento'
+                                : apt.status === 'cancelled'
+                                ? 'Cancelada'
+                                : 'Realizada'}
                             </span>
                             {apt.isSocial && (
                               <span className="text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 px-2 py-0.5 rounded inline-flex items-center gap-1 shadow-2xs">
@@ -760,7 +801,7 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
 
                       {/* Action buttons */}
                       <div className="flex items-center gap-2 flex-wrap self-end sm:self-center">
-                        {apt.status === 'scheduled' && (
+                        {(apt.status === 'scheduled' || apt.status === 'in_progress') && (
                           <button
                             onClick={() => onJoinRoom(apt)}
                             className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 rounded-lg shadow-xs transition-colors"

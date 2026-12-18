@@ -116,6 +116,8 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
     setFullName(patient.name);
     setEmail(patient.email);
     setPhone(patient.phone ? maskPhone(patient.phone) : '');
+    if (patient.city) setCity(patient.city);
+    if (patient.state) setState(patient.state.toUpperCase().slice(0, 2));
     if (patient.patientProfile) {
       if (patient.patientProfile.approximateAge) {
         const estYear = new Date().getFullYear() - patient.patientProfile.approximateAge;
@@ -173,7 +175,7 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
         complement: complement.trim() || undefined,
         neighborhood: neighborhood.trim(),
         city: city.trim(),
-        state: state.trim(),
+        state: state.trim().toUpperCase(),
         zipCode: zipCode.trim(),
         profession: profession.trim(),
         education,
@@ -435,16 +437,27 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">Cidade / UF</label>
-                <input
-                  type="text"
-                  value={`${city} - ${state}`}
-                  onChange={e => {
-                    const parts = e.target.value.split('-');
-                    setCity(parts[0]?.trim() || '');
-                    setState(parts[1]?.trim() || 'SP');
-                  }}
-                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-sky-600"
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={city}
+                    onChange={e => setCity(e.target.value)}
+                    placeholder="Ex: São Paulo"
+                    aria-label="Cidade"
+                    className="flex-1 min-w-0 px-3 py-1.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-sky-600"
+                  />
+                  <input
+                    type="text"
+                    value={state}
+                    onChange={e =>
+                      setState(e.target.value.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 2))
+                    }
+                    placeholder="UF"
+                    aria-label="UF"
+                    maxLength={2}
+                    className="w-14 shrink-0 px-2 py-1.5 text-center uppercase border border-slate-300 rounded-lg focus:ring-2 focus:ring-sky-600"
+                  />
+                </div>
               </div>
             </div>
           </div>

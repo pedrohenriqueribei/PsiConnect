@@ -732,6 +732,10 @@ export const AgendaPage: React.FC<AgendaPageProps> = ({
 
   const emptyState = getEmptyStateContent();
 
+  if (!user || !isProf) {
+    return null;
+  }
+
   return (
     <div
       className={

@@ -200,14 +200,21 @@ export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
   const [allPatients, setAllPatients] = useState<User[]>(() => storage.getAllPatients());
 
   React.useEffect(() => {
-    const unsubscribe = storage.subscribe(() => {
-      if (user) {
+    const sync = () => {
+      if (user?.id) {
         setAppointments(storage.getAppointments(user.id, 'psychologist'));
+      } else {
+        setAppointments([]);
       }
       setAllPatients(storage.getAllPatients());
-    });
+    };
+    sync();
+    const unsubscribe = storage.subscribe(sync);
+    if (user?.id) {
+      void storage.fetchAppointmentsForUser(user.id, 'psychologist').catch(() => {});
+    }
     return () => unsubscribe();
-  }, [user]);
+  }, [user?.id]);
 
   // Selected appointment for Medical/Pastoral Record Modal
   const [recordAppointment, setRecordAppointment] = useState<Appointment | null>(null);

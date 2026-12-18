@@ -1339,6 +1339,35 @@ class StorageService {
     return all.filter(a => a.psychologistId === userId || a.patientId === userId);
   }
 
+  async fetchAppointmentsForUser(
+    userId: string,
+    role: 'psychologist' | 'patient' = 'patient'
+  ): Promise<Appointment[]> {
+    if (!userId || auth.currentUser?.uid !== userId) {
+      return this.getAppointments(userId, role);
+    }
+    try {
+      const q =
+        role === 'psychologist'
+          ? query(collection(db, 'appointments'), where('psychologistId', '==', userId))
+          : query(collection(db, 'appointments'), where('patientId', '==', userId));
+      const snap = await getDocs(q);
+      const fetched: Appointment[] = [];
+      snap.forEach(d => fetched.push(d.data() as Appointment));
+
+      const fetchedIds = new Set(fetched.map(a => a.id));
+      const preservedOther = this.appointmentsCache.filter(a => {
+        if (fetchedIds.has(a.id)) return false;
+        return role === 'psychologist' ? a.psychologistId !== userId : a.patientId !== userId;
+      });
+      this.appointmentsCache = [...fetched, ...preservedOther];
+      this.notifyListeners();
+      return this.getAppointments(userId, role);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'appointments');
+    }
+  }
+
   getAppointmentById(id: string): Appointment | undefined {
     return this.getAppointments().find(a => a.id === id);
   }

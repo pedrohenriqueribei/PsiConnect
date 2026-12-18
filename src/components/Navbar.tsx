@@ -288,14 +288,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                 Especialistas
               </button>
               <button
-                onClick={() => setActiveTab('agenda')}
-                className={`hover:text-sky-700 dark:hover:text-sky-400 transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 ${
-                  activeTab === 'agenda' ? 'border-sky-700 dark:border-sky-400 text-sky-800 dark:text-sky-300 font-semibold' : 'border-transparent'
-                }`}
-              >
-                Agenda
-              </button>
-              <button
                 onClick={() => setActiveTab('ethics')}
                 className={`hover:text-sky-700 dark:hover:text-sky-400 transition-colors whitespace-nowrap shrink-0 py-1 border-b-2 ${
                   activeTab === 'ethics' ? 'border-sky-700 dark:border-sky-400 text-sky-800 dark:text-sky-300 font-semibold' : 'border-transparent'
@@ -886,17 +878,6 @@ export const Navbar: React.FC<NavbarProps> = ({
                   }`}
                 >
                   Especialistas Disponíveis
-                </button>
-                <button
-                  onClick={() => {
-                    setActiveTab('agenda');
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full text-left px-3 py-2.5 min-h-[44px] text-sm rounded-xl font-medium transition-colors ${
-                    activeTab === 'agenda' ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 font-semibold' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  Agenda
                 </button>
                 <button
                   onClick={() => {
