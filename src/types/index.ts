@@ -387,6 +387,29 @@ export type VerificationStatus = 'none' | 'pending' | 'approved' | 'rejected';
 
 export const ADMIN_BOOTSTRAP_EMAIL = 'psiconnect.plataforma@gmail.com';
 
+export type MinBookingNoticeMinutes = 0 | 10 | 15 | 30;
+
+export const DEFAULT_MIN_BOOKING_NOTICE_MINUTES: MinBookingNoticeMinutes = 30;
+
+export const MIN_BOOKING_NOTICE_OPTIONS: {
+  value: MinBookingNoticeMinutes;
+  label: string;
+  shortLabel: string;
+}[] = [
+  { value: 0, label: 'Sem limite (imediato)', shortLabel: 'Sem limite' },
+  { value: 10, label: '10 min', shortLabel: '10 min' },
+  { value: 15, label: '15 min', shortLabel: '15 min' },
+  { value: 30, label: '30 min', shortLabel: '30 min' },
+];
+
+export function isValidMinBookingNoticeMinutes(value: unknown): value is MinBookingNoticeMinutes {
+  return value === 0 || value === 10 || value === 15 || value === 30;
+}
+
+export function resolveMinBookingNoticeMinutes(value: unknown): MinBookingNoticeMinutes {
+  return isValidMinBookingNoticeMinutes(value) ? value : DEFAULT_MIN_BOOKING_NOTICE_MINUTES;
+}
+
 export interface User {
   id: string;
   name: string;
@@ -408,6 +431,7 @@ export interface User {
   bio?: string;
   hourlyRate?: number;
   sessionDuration?: number; // em minutos (ex: 50)
+  minBookingNoticeMinutes?: MinBookingNoticeMinutes; // antecedência mínima para agendamento no mesmo dia (0, 10, 15, 30)
   approaches?: string[];
   formations?: string[]; // Formações acadêmicas e cursos formativos (+ de 1)
   specializations?: string[]; // Especializações clínicas e áreas de especialidade (+ de 1)
@@ -448,6 +472,7 @@ export interface PublicProfessional {
   bio?: string;
   hourlyRate?: number;
   sessionDuration?: number;
+  minBookingNoticeMinutes?: MinBookingNoticeMinutes;
   approaches?: string[];
   formations?: string[];
   specializations?: string[];

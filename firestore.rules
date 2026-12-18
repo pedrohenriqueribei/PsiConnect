@@ -132,7 +132,7 @@ service cloud.firestore {
         'verificationStatus', 'requestedRole', 'verifiedAt', 'verifiedBy',
         'verificationRejectionReason', 'professionalType', 'careCategory',
         'phone', 'crp', 'registrationNumber', 'ministryOrChurch', 'bio',
-        'hourlyRate', 'sessionDuration', 'approaches', 'formations',
+        'hourlyRate', 'sessionDuration', 'minBookingNoticeMinutes', 'approaches', 'formations',
         'specializations', 'clinicalTags', 'isAcceptingNewPatients', 'avatar',
         'city', 'state', 'defaultMeetingType', 'externalMeetingUrl',
         'patientProfile', 'professionalProfile', 'clinicUnitId', 'clinicUnit',
@@ -164,6 +164,7 @@ service cloud.firestore {
         && isSafeOptionalString(data, 'bio', 2000)
         && isSafeOptionalNumber(data, 'hourlyRate', 0, 50000)
         && isSafeOptionalNumber(data, 'sessionDuration', 15, 240)
+        && (!('minBookingNoticeMinutes' in data) || data.minBookingNoticeMinutes in [0, 10, 15, 30])
         && isSafeOptionalList(data, 'approaches', 30)
         && isSafeOptionalList(data, 'formations', 30)
         && isSafeOptionalList(data, 'specializations', 30)
@@ -194,7 +195,7 @@ service cloud.firestore {
         'verificationStatus', 'requestedRole', 'verifiedAt', 'verifiedBy',
         'verificationRejectionReason', 'professionalType', 'careCategory',
         'phone', 'crp', 'registrationNumber', 'ministryOrChurch', 'bio',
-        'hourlyRate', 'sessionDuration', 'approaches', 'formations',
+        'hourlyRate', 'sessionDuration', 'minBookingNoticeMinutes', 'approaches', 'formations',
         'specializations', 'clinicalTags', 'isAcceptingNewPatients', 'avatar',
         'city', 'state', 'defaultMeetingType', 'externalMeetingUrl',
         'patientProfile', 'professionalProfile', 'clinicUnitId', 'clinicUnit',
@@ -220,7 +221,8 @@ service cloud.firestore {
         && isSafeOptionalString(data, 'state', 10)
         && isSafeOptionalString(data, 'externalMeetingUrl', 500)
         && isSafeOptionalNumber(data, 'hourlyRate', 0, 50000)
-        && isSafeOptionalNumber(data, 'sessionDuration', 15, 240);
+        && isSafeOptionalNumber(data, 'sessionDuration', 15, 240)
+        && (!('minBookingNoticeMinutes' in data) || data.minBookingNoticeMinutes in [0, 10, 15, 30]);
     }
 
     match /users/{userId} {
@@ -318,7 +320,7 @@ service cloud.firestore {
       let allowedKeys = [
         'id', 'name', 'role', 'professionalType', 'careCategory',
         'crp', 'registrationNumber', 'ministryOrChurch', 'bio',
-        'hourlyRate', 'sessionDuration', 'approaches', 'formations',
+        'hourlyRate', 'sessionDuration', 'minBookingNoticeMinutes', 'approaches', 'formations',
         'specializations', 'clinicalTags', 'avatar', 'city', 'state',
         'defaultMeetingType', 'externalMeetingUrl', 'professionalProfile',
         'isAcceptingNewPatients', 'clinicUnitId', 'galleryPhotos',
@@ -338,7 +340,8 @@ service cloud.firestore {
         && isSafeOptionalString(data, 'avatar', 1000)
         && isSafeOptionalString(data, 'bio', 2000)
         && isSafeOptionalNumber(data, 'hourlyRate', 0, 50000)
-        && isSafeOptionalNumber(data, 'sessionDuration', 15, 240);
+        && isSafeOptionalNumber(data, 'sessionDuration', 15, 240)
+        && (!('minBookingNoticeMinutes' in data) || data.minBookingNoticeMinutes in [0, 10, 15, 30]);
     }
 
     function isVerifiedProUser(profId) {

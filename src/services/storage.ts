@@ -15,7 +15,10 @@ import {
   ClinicCheckin,
   ADMIN_BOOTSTRAP_EMAIL,
   isProfessionalRole,
+  isValidMinBookingNoticeMinutes,
+  resolveMinBookingNoticeMinutes,
 } from '../types';
+import { getMinBookingNoticeExpiredMessage, isSlotAllowedByMinNotice } from '../utils/dateUtils';
 import { db, auth, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
 import {
   collection,
@@ -78,6 +81,7 @@ const USER_ALLOWED_KEYS = new Set([
   'bio',
   'hourlyRate',
   'sessionDuration',
+  'minBookingNoticeMinutes',
   'approaches',
   'formations',
   'specializations',
@@ -239,6 +243,12 @@ function clampUserFieldsForFirestore(user: Partial<User>): Record<string, unknow
       }
       continue;
     }
+    if (key === 'minBookingNoticeMinutes') {
+      if (isValidMinBookingNoticeMinutes(val)) {
+        out.minBookingNoticeMinutes = val;
+      }
+      continue;
+    }
     if (key === 'avatar') {
       if (typeof val === 'string' && val.length <= 1000) {
         out.avatar = val;
@@ -363,6 +373,9 @@ function buildPublicProfessionalPayload(user: User): PublicProfessional | null {
     typeof user.sessionDuration === 'number' && Number.isFinite(user.sessionDuration)
       ? Math.min(240, Math.max(15, Math.round(user.sessionDuration)))
       : undefined;
+  const safeMinBookingNotice = isValidMinBookingNoticeMinutes(user.minBookingNoticeMinutes)
+    ? user.minBookingNoticeMinutes
+    : undefined;
 
   return stripNullAndUndefinedDeep({
     id: user.id,
@@ -376,6 +389,7 @@ function buildPublicProfessionalPayload(user: User): PublicProfessional | null {
     bio: user.bio?.slice(0, 2000),
     hourlyRate: safeHourlyRate,
     sessionDuration: safeDuration,
+    minBookingNoticeMinutes: safeMinBookingNotice,
     approaches: user.approaches?.slice(0, 30),
     formations: user.formations?.slice(0, 30),
     specializations: user.specializations?.slice(0, 30),
@@ -412,6 +426,7 @@ function mapPublicProfessionalToUser(pub: PublicProfessional): User {
     bio: pub.bio,
     hourlyRate: pub.hourlyRate,
     sessionDuration: pub.sessionDuration,
+    minBookingNoticeMinutes: pub.minBookingNoticeMinutes,
     approaches: pub.approaches,
     formations: pub.formations,
     specializations: pub.specializations,
@@ -1373,6 +1388,12 @@ class StorageService {
   }
 
   async createAppointment(apt: Omit<Appointment, 'id' | 'createdAt' | 'status'>): Promise<Appointment> {
+    const prof = this.getUserById(apt.psychologistId);
+    const minNotice = resolveMinBookingNoticeMinutes(prof?.minBookingNoticeMinutes);
+    if (!isSlotAllowedByMinNotice(apt.date, apt.time, minNotice, new Date())) {
+      throw new Error(getMinBookingNoticeExpiredMessage(minNotice));
+    }
+
     const now = new Date().toISOString();
     const newApt: Appointment = stripUndefinedDeep({
       ...apt,

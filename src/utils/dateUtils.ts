@@ -99,3 +99,43 @@ export function addLocalDaysYYYYMMDD(days: number, from: Date = new Date()): str
   return getLocalDateYYYYMMDD(copy);
 }
 
+/**
+ * Verifica se um horário ('HH:mm') em uma data ('YYYY-MM-DD') respeita a antecedência mínima
+ * configurada pelo profissional (em minutos).
+ * - Datas futuras: sempre permitidas (retorna true).
+ * - Datas passadas: nunca permitidas (retorna false).
+ * - Mesmo dia (hoje): retorna true somente se o horário for estritamente maior que agora + antecedência mínima.
+ */
+export function isSlotAllowedByMinNotice(
+  dateStr: string,
+  startTime: string,
+  minNoticeMinutes: number,
+  now: Date = new Date()
+): boolean {
+  const todayStr = getLocalDateYYYYMMDD(now);
+
+  if (dateStr > todayStr) return true;
+  if (dateStr < todayStr) return false;
+
+  const match = String(startTime).trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return false;
+
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (!Number.isInteger(hours) || !Number.isInteger(minutes) || hours < 0 || hours > 23 || minutes < 0 || minutes > 59) {
+    return false;
+  }
+
+  const slotDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hours, minutes, 0, 0);
+  const safeNotice = Number.isFinite(minNoticeMinutes) && minNoticeMinutes > 0 ? minNoticeMinutes : 0;
+  const thresholdMs = now.getTime() + safeNotice * 60 * 1000;
+
+  return slotDate.getTime() > thresholdMs;
+}
+
+export function getMinBookingNoticeExpiredMessage(minNoticeMinutes: number): string {
+  if (!minNoticeMinutes || minNoticeMinutes <= 0) {
+    return 'Este horário já passou ou não está mais disponível para agendamento. Por favor, escolha um horário futuro.';
+  }
+  return `Este horário não está mais disponível pois exige antecedência mínima de ${minNoticeMinutes} minutos para agendamento. Por favor, escolha outro horário.`;
+}

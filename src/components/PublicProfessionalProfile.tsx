@@ -8,6 +8,7 @@ import {
   Appointment,
   AvailabilitySlot,
   isProfessionalAcceptingPatients,
+  resolveMinBookingNoticeMinutes,
 } from '../types';
 import { ClinicUnit } from '../types/clinicUnit';
 import { storage } from '../services/storage';
@@ -19,7 +20,12 @@ import {
 } from '../services/clinicMapService';
 import { buildNinePhotoGallery } from '../data/professionalGalleryPresets';
 import { maskCEP } from '../utils/maskUtils';
-import { formatDateBR, addLocalDaysYYYYMMDD } from '../utils/dateUtils';
+import {
+  formatDateBR,
+  addLocalDaysYYYYMMDD,
+  getLocalDateYYYYMMDD,
+  isSlotAllowedByMinNotice,
+} from '../utils/dateUtils';
 import { ClinicMapView } from './clinicUnit/ClinicMapView';
 import { BookingModal } from './BookingModal';
 import { MediaImage } from './MediaImage';
@@ -129,18 +135,28 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
   const [portraitLightboxOpen, setPortraitLightboxOpen] = useState(false);
 
   // Schedule & Booking states
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const interval = window.setInterval(() => setNowTick(Date.now()), 30000);
+    return () => window.clearInterval(interval);
+  }, []);
+
   const upcomingDays = useMemo(() => {
+    const base = new Date(nowTick);
     return Array.from({ length: 14 }, (_, i) => {
-      const d = new Date();
-      d.setDate(d.getDate() + i + 1);
+      const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
       return {
-        dateStr: addLocalDaysYYYYMMDD(i + 1),
+        dateStr: addLocalDaysYYYYMMDD(i, base),
         dayOfWeek: d.getDay(),
-        dayName: d.toLocaleDateString('pt-BR', { weekday: 'short' }),
+        dayName:
+          i === 0
+            ? 'Hoje'
+            : d.toLocaleDateString('pt-BR', { weekday: 'short' }),
         dateFormatted: d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }),
       };
     });
-  }, []);
+  }, [getLocalDateYYYYMMDD(new Date(nowTick))]);
 
   const [selectedDate, setSelectedDate] = useState<string>(
     () => preselectedSlot?.date || upcomingDays[0].dateStr
@@ -309,13 +325,16 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
     return () => window.removeEventListener('keydown', handleKey);
   }, [lightboxIndex, galleryPhotos.length]);
 
+  const minBookingNotice = resolveMinBookingNoticeMinutes(professional?.minBookingNoticeMinutes);
+
   // Helper to compute open slots for any given day
-  const getOpenSlotsForDay = (dateStr: string, dayOfWeek: number) => {
+  const getOpenSlotsForDay = (dateStr: string, dayOfWeek: number, refNow: Date = new Date(nowTick)) => {
     const activeSlots = slots.filter(s => {
       if (!s.isActive) return false;
       if (s.dayOfWeek !== dayOfWeek) return false;
       if (s.startDate && dateStr < s.startDate) return false;
       if (s.endDate && dateStr > s.endDate) return false;
+      if (!isSlotAllowedByMinNotice(dateStr, s.startTime, minBookingNotice, refNow)) return false;
       return true;
     });
 
@@ -342,7 +361,7 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
     if (firstWithOpen) {
       setSelectedDate(firstWithOpen.dateStr);
     }
-  }, [slots.length, appointments.length, upcomingDays, preselectedSlot?.date]);
+  }, [slots.length, appointments.length, upcomingDays, preselectedSlot?.date, minBookingNotice]);
 
   const selectedDayObj =
     upcomingDays.find(d => d.dateStr === selectedDate) || upcomingDays[0];
@@ -358,10 +377,21 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
   };
 
   const handleAgendarClick = () => {
+    const freshNow = new Date();
+    setNowTick(freshNow.getTime());
+    const validTime =
+      selectedTime && isSlotAllowedByMinNotice(selectedDate, selectedTime, minBookingNotice, freshNow)
+        ? selectedTime
+        : '';
+
+    if (selectedTime && !validTime) {
+      setSelectedTime('');
+    }
+
     if (!currentUser) {
       onRequireLogin('book', {
         date: selectedDate,
-        time: selectedTime || undefined,
+        time: validTime || undefined,
       });
       return;
     }

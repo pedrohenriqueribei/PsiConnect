@@ -15,6 +15,9 @@ import {
   ProfessionalReference,
   InPersonLocation,
   ONLINE_CARE_TOOL_OPTIONS,
+  MIN_BOOKING_NOTICE_OPTIONS,
+  MinBookingNoticeMinutes,
+  resolveMinBookingNoticeMinutes,
   isProfessionalRole,
   isProfessionalAcceptingPatients
 } from '../types';
@@ -389,6 +392,9 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     user.defaultMeetingType || 'native'
   );
   const [externalMeetingUrl, setExternalMeetingUrl] = useState(user.externalMeetingUrl || '');
+  const [minBookingNoticeMinutes, setMinBookingNoticeMinutes] = useState<MinBookingNoticeMinutes>(
+    () => resolveMinBookingNoticeMinutes(user.minBookingNoticeMinutes)
+  );
 
   // Formations & Specializations for professionals
   const [formations, setFormations] = useState<string[]>(user.formations || []);
@@ -787,6 +793,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
       updatedData.clinicalTags = clinicalTags;
       updatedData.defaultMeetingType = defaultMeetingType;
       updatedData.externalMeetingUrl = externalMeetingUrl.trim();
+      updatedData.minBookingNoticeMinutes = minBookingNoticeMinutes;
       updatedData.galleryPhotos = galleryPhotos.slice(0, 9).map((p, idx) => ({
         ...p,
         order: idx,
@@ -1901,6 +1908,46 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                       />
                     </div>
                   )}
+                </div>
+
+                {/* Antecedência mínima para agendamento */}
+                <div className="p-4 bg-slate-50/80 dark:bg-slate-800/50 rounded-2xl border border-slate-200 dark:border-slate-700/80 space-y-3">
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-sky-700 dark:text-sky-400" />
+                      Antecedência mínima para agendamento
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      Define quanto tempo antes da consulta os horários deixam de ficar disponíveis para o paciente.
+                    </p>
+                  </div>
+
+                  <div
+                    role="radiogroup"
+                    aria-label="Antecedência mínima para agendamento"
+                    className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+                  >
+                    {MIN_BOOKING_NOTICE_OPTIONS.map(option => {
+                      const isSelected = minBookingNoticeMinutes === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={isSelected}
+                          onClick={() => setMinBookingNoticeMinutes(option.value)}
+                          className={`px-3 py-2.5 rounded-xl border text-xs font-semibold transition-all flex items-center justify-center gap-1.5 text-center ${
+                            isSelected
+                              ? 'border-sky-600 bg-sky-50 dark:bg-sky-950/60 text-sky-900 dark:text-sky-200 ring-2 ring-sky-500/30 shadow-2xs'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600'
+                          }`}
+                        >
+                          {isSelected && <Check className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />}
+                          <span>{option.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Biografia */}

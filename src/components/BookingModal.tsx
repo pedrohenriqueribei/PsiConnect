@@ -1,8 +1,21 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { storage } from '../services/storage';
-import { User, AvailabilitySlot, Appointment, ProfessionalType, PROFESSIONAL_TYPES_CONFIG, isProfessionalAcceptingPatients } from '../types';
-import { addLocalDaysYYYYMMDD } from '../utils/dateUtils';
+import {
+  User,
+  AvailabilitySlot,
+  Appointment,
+  ProfessionalType,
+  PROFESSIONAL_TYPES_CONFIG,
+  isProfessionalAcceptingPatients,
+  resolveMinBookingNoticeMinutes,
+} from '../types';
+import {
+  addLocalDaysYYYYMMDD,
+  getLocalDateYYYYMMDD,
+  isSlotAllowedByMinNotice,
+  getMinBookingNoticeExpiredMessage,
+} from '../utils/dateUtils';
 import { MediaImage } from './MediaImage';
 import {
   X,
@@ -54,14 +67,21 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
   const sessionDuration = psychologist.sessionDuration ?? 50;
 
-  // Generate next 14 days for selection using local timezone date
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  // Generate today + next 13 days for selection using local timezone date
+  const todayStr = getLocalDateYYYYMMDD(new Date(nowTick));
   const availableDays = Array.from({ length: 14 }, (_, i) => {
-    const d = new Date();
-    d.setDate(d.getDate() + i + 1);
+    const base = new Date(nowTick);
+    const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + i);
+    const dateStr = addLocalDaysYYYYMMDD(i, base);
     return {
-      dateStr: addLocalDaysYYYYMMDD(i + 1),
+      dateStr,
       dayOfWeek: d.getDay(),
-      dayName: d.toLocaleDateString('pt-BR', { weekday: 'short' }),
+      dayName:
+        i === 0
+          ? 'Hoje'
+          : d.toLocaleDateString('pt-BR', { weekday: 'short' }),
       dateFormatted: d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }),
     };
   });
@@ -78,6 +98,13 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
   React.useEffect(() => {
     if (!isOpen) return;
+    setNowTick(Date.now());
+    const interval = window.setInterval(() => setNowTick(Date.now()), 30000);
+    return () => window.clearInterval(interval);
+  }, [isOpen]);
+
+  React.useEffect(() => {
+    if (!isOpen) return;
     if (initialDate && availableDays.some(d => d.dateStr === initialDate)) {
       setSelectedDate(initialDate);
     }
@@ -89,12 +116,17 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
   if (!isOpen) return null;
 
+  const latestPsychologist = storage.getUserById(psychologist.id) || psychologist;
+  const minBookingNotice = resolveMinBookingNoticeMinutes(
+    latestPsychologist.minBookingNoticeMinutes ?? psychologist.minBookingNoticeMinutes
+  );
+
   // Selected day of week
   const currentSelectedDayObj = availableDays.find(d => d.dateStr === selectedDate);
   const selectedDayOfWeek = currentSelectedDayObj ? currentSelectedDayObj.dayOfWeek : 1;
 
   // Get professional slots for that day, checking period validity
-  const slots: AvailabilitySlot[] = storage
+  const dayActiveSlots: AvailabilitySlot[] = storage
     .getAvailabilitySlots(psychologist.id)
     .filter(s => {
       if (!s.isActive) return false;
@@ -102,7 +134,15 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       if (s.startDate && selectedDate < s.startDate) return false;
       if (s.endDate && selectedDate > s.endDate) return false;
       return true;
-    });
+    })
+    .sort((a, b) => a.startTime.localeCompare(b.startTime));
+
+  const nowDate = new Date(nowTick);
+  const slots: AvailabilitySlot[] = dayActiveSlots.filter(s =>
+    isSlotAllowedByMinNotice(selectedDate, s.startTime, minBookingNotice, nowDate)
+  );
+  const allTodaySlotsExpired =
+    selectedDate === todayStr && dayActiveSlots.length > 0 && slots.length === 0;
 
   // Check existing appointments on that date to avoid collision
   const existingApts = storage
@@ -122,13 +162,26 @@ export const BookingModal: React.FC<BookingModalProps> = ({
       return;
     }
 
-    if (!isProfessionalAcceptingPatients(psychologist)) {
+    if (!isProfessionalAcceptingPatients(latestPsychologist)) {
       setErrorMsg('Este profissional está temporariamente indisponível para novos agendamentos.');
       return;
     }
 
     if (!selectedTime) {
       setErrorMsg('Por favor, selecione um horário para o atendimento.');
+      return;
+    }
+
+    const freshNow = new Date();
+    const freshProf = storage.getUserById(psychologist.id) || psychologist;
+    const freshMinNotice = resolveMinBookingNoticeMinutes(
+      freshProf.minBookingNoticeMinutes ?? psychologist.minBookingNoticeMinutes
+    );
+
+    if (!isSlotAllowedByMinNotice(selectedDate, selectedTime, freshMinNotice, freshNow)) {
+      setNowTick(freshNow.getTime());
+      setSelectedTime('');
+      setErrorMsg(getMinBookingNoticeExpiredMessage(freshMinNotice));
       return;
     }
 
@@ -348,7 +401,11 @@ export const BookingModal: React.FC<BookingModalProps> = ({
 
             {slots.length === 0 ? (
               <div className="p-4 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-slate-200 dark:border-slate-700 text-center text-xs text-slate-500 dark:text-slate-400">
-                O profissional não atende neste dia da semana ou para este período. Por favor, escolha outra data acima.
+                {allTodaySlotsExpired
+                  ? minBookingNotice > 0
+                    ? `Não há mais horários disponíveis para hoje dentro da antecedência mínima de ${minBookingNotice} minutos. Por favor, escolha outra data acima.`
+                    : 'Não há mais horários futuros disponíveis para hoje. Por favor, escolha outra data acima.'
+                  : 'O profissional não atende neste dia da semana ou para este período. Por favor, escolha outra data acima.'}
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
