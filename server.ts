@@ -15,9 +15,14 @@ import {
 interface FirebaseAppletConfig {
   projectId?: string;
   firestoreDatabaseId?: string;
+  apiKey?: string;
 }
 
-function loadFirebaseAppletConfig(): { projectId?: string; firestoreDatabaseId?: string } {
+function loadFirebaseAppletConfig(): {
+  projectId?: string;
+  firestoreDatabaseId?: string;
+  apiKey?: string;
+} {
   try {
     const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
     if (!fs.existsSync(configPath)) return {};
@@ -33,14 +38,19 @@ function loadFirebaseAppletConfig(): { projectId?: string; firestoreDatabaseId?:
       parsed.firestoreDatabaseId !== 'remixed-firestore-database-id'
         ? parsed.firestoreDatabaseId
         : undefined;
-    return { projectId, firestoreDatabaseId };
+    const apiKey = parsed.apiKey ? String(parsed.apiKey).trim() : undefined;
+    return { projectId, firestoreDatabaseId, apiKey };
   } catch {
     // Ignore missing or unreadable config during early setup
   }
   return {};
 }
 
-const { projectId: firebaseProjectId, firestoreDatabaseId } = loadFirebaseAppletConfig();
+const {
+  projectId: firebaseProjectId,
+  firestoreDatabaseId,
+  apiKey: firebaseWebApiKey,
+} = loadFirebaseAppletConfig();
 if (firebaseProjectId) {
   process.env.GOOGLE_CLOUD_QUOTA_PROJECT = firebaseProjectId;
 }
@@ -258,6 +268,67 @@ async function startServer() {
       resendConfigured: Boolean(process.env.RESEND_API_KEY?.trim()),
       firebaseAdminConfigured: Boolean(firebaseAdminApp),
     });
+  });
+
+  app.get('/api/media/:mediaId', async (req, res) => {
+    const mediaId = String(req.params.mediaId || '').trim();
+    if (!mediaId || mediaId.length > 128 || !/^[a-zA-Z0-9_.-]+$/.test(mediaId)) {
+      res.status(400).json({ ok: false, error: 'Identificador de mídia inválido.' });
+      return;
+    }
+
+    if (!firebaseProjectId) {
+      res.status(503).json({ ok: false, error: 'Projeto Firebase não configurado.' });
+      return;
+    }
+
+    const dbPath = firestoreDatabaseId || '(default)';
+    const keyQuery = firebaseWebApiKey
+      ? `?key=${encodeURIComponent(firebaseWebApiKey)}`
+      : '';
+    const firestoreUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
+      firebaseProjectId
+    )}/databases/${encodeURIComponent(dbPath)}/documents/media/${encodeURIComponent(
+      mediaId
+    )}${keyQuery}`;
+
+    try {
+      const upstream = await fetch(firestoreUrl);
+      if (upstream.status === 404) {
+        res.status(404).json({ ok: false, error: 'Imagem não encontrada.' });
+        return;
+      }
+      if (!upstream.ok) {
+        res.status(502).json({ ok: false, error: 'Falha ao carregar imagem.' });
+        return;
+      }
+
+      const docJson = (await upstream.json()) as {
+        fields?: {
+          contentType?: { stringValue?: string };
+          data?: { stringValue?: string };
+        };
+      };
+
+      const contentType = docJson.fields?.contentType?.stringValue || '';
+      const base64Data = docJson.fields?.data?.stringValue || '';
+
+      if (
+        !['image/jpeg', 'image/png', 'image/webp'].includes(contentType) ||
+        !base64Data
+      ) {
+        res.status(404).json({ ok: false, error: 'Conteúdo de imagem inválido.' });
+        return;
+      }
+
+      const buffer = Buffer.from(base64Data, 'base64');
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(buffer);
+    } catch {
+      res.status(502).json({ ok: false, error: 'Erro ao recuperar mídia.' });
+    }
   });
 
   app.post('/api/send-email', async (req, res) => {

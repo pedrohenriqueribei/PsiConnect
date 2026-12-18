@@ -16,7 +16,7 @@ import {
   reload,
   User as FirebaseUser,
 } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import { getFirestore, doc, getDocFromServer, setDoc } from 'firebase/firestore';
 import { getStorage, ref, uploadBytes, uploadString, getDownloadURL } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -99,27 +99,154 @@ export async function testConnection(): Promise<boolean> {
 // Execute connection test
 testConnection();
 
+let firebaseStorageUnavailable = false;
+
+const MAX_FALLBACK_BASE64_LENGTH = 600_000; // ~450 KB raw image, safely below Firestore 1MB doc limit
+
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Não foi possível ler a imagem selecionada.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function ensureCompactImageDataUrl(dataUrl: string): Promise<string> {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) return dataUrl;
+  if (dataUrl.slice(commaIdx + 1).length <= MAX_FALLBACK_BASE64_LENGTH) {
+    return dataUrl;
+  }
+
+  // Recompress large images so they stay compact for Firestore media storage
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        let maxDim = 960;
+        let quality = 0.8;
+        let result = dataUrl;
+
+        for (let attempt = 0; attempt < 4; attempt++) {
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            if (width > height) {
+              height = Math.round((height * maxDim) / width);
+              width = maxDim;
+            } else {
+              width = Math.round((width * maxDim) / height);
+              height = maxDim;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) break;
+          ctx.drawImage(img, 0, 0, width, height);
+          result = canvas.toDataURL('image/jpeg', quality);
+          const payloadLen = result.length - (result.indexOf(',') + 1);
+          if (payloadLen <= MAX_FALLBACK_BASE64_LENGTH) {
+            resolve(result);
+            return;
+          }
+          maxDim = Math.round(maxDim * 0.75);
+          quality = Math.max(0.55, quality - 0.1);
+        }
+        resolve(result);
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => reject(new Error('Não foi possível processar a imagem selecionada.'));
+    img.src = dataUrl;
+  });
+}
+
+function isStorageUnavailableError(err: unknown): boolean {
+  const code = typeof (err as { code?: unknown })?.code === 'string'
+    ? (err as { code: string }).code
+    : '';
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    code === 'storage/unknown' ||
+    code === 'storage/bucket-not-found' ||
+    code === 'storage/project-not-found' ||
+    code === 'storage/unauthenticated' ||
+    code === 'storage/unauthorized' ||
+    msg.includes('storage/unknown') ||
+    msg.includes('not found') ||
+    msg.includes('cors') ||
+    msg.includes('network')
+  );
+}
+
 /**
- * Uploads an image/media File, Blob, or data: URL to Firebase Storage and returns its HTTPS download URL.
- * Rejects storing oversized Base64 strings inside Firestore documents.
+ * Uploads an image/media File, Blob, or data: URL to Firebase Storage (when provisioned)
+ * with automatic fallback to Firestore /media/{mediaId} served via /api/media/:mediaId.
  */
 export async function uploadMediaToStorage(storagePath: string, input: File | Blob | string): Promise<string> {
-  const safePath = storagePath.replace(/[^a-zA-Z0-9/_.-]/g, '_');
-  const storageRef = ref(firebaseStorage, safePath);
-
   if (typeof input === 'string') {
-    if (input.startsWith('https://')) {
+    if (input.startsWith('https://') || input.startsWith('/api/media/')) {
       return input;
     }
     if (!input.startsWith('data:')) {
       throw new Error('Formato de mídia inválido para upload.');
     }
-    await uploadString(storageRef, input, 'data_url');
-  } else {
-    await uploadBytes(storageRef, input);
   }
 
-  return getDownloadURL(storageRef);
+  const safePath = storagePath.replace(/[^a-zA-Z0-9/_.-]/g, '_');
+
+  if (!firebaseStorageUnavailable) {
+    try {
+      const storageRef = ref(firebaseStorage, safePath);
+      if (typeof input === 'string') {
+        await uploadString(storageRef, input, 'data_url');
+      } else {
+        await uploadBytes(storageRef, input);
+      }
+      return await getDownloadURL(storageRef);
+    } catch (err) {
+      if (!isStorageUnavailableError(err)) {
+        throw err;
+      }
+      firebaseStorageUnavailable = true;
+    }
+  }
+
+  // Fallback: store compact image asset in /media/{mediaId} and serve at /api/media/{mediaId}
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('Faça login novamente para enviar imagens.');
+  }
+
+  const rawDataUrl = typeof input === 'string' ? input : await blobToDataUrl(input);
+  const compactDataUrl = await ensureCompactImageDataUrl(rawDataUrl);
+  const match = compactDataUrl.match(/^data:(image\/(?:jpeg|png|webp));base64,(.+)$/i);
+  if (!match) {
+    throw new Error('Formato de imagem não suportado. Utilize JPG, PNG ou WebP.');
+  }
+
+  const contentType = match[1].toLowerCase() as 'image/jpeg' | 'image/png' | 'image/webp';
+  const base64Data = match[2];
+  if (base64Data.length > 650_000) {
+    throw new Error('A imagem selecionada é muito grande. Tente uma foto menor.');
+  }
+
+  const estimatedBytes = Math.floor((base64Data.length * 3) / 4);
+  const mediaId = `med_${currentUser.uid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 12)}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+  await setDoc(doc(db, 'media', mediaId), {
+    id: mediaId,
+    ownerId: currentUser.uid,
+    contentType,
+    data: base64Data,
+    sizeBytes: estimatedBytes,
+    createdAt: new Date().toISOString(),
+  });
+
+  return `/api/media/${mediaId}`;
 }
 
 /**

@@ -538,6 +538,20 @@
         "createdAt": { "type": "string" }
       },
       "required": ["id", "adminUid", "adminEmail", "action", "details", "createdAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Immutable uploaded image asset stored in Firestore when Firebase Storage is not provisioned",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "contentType": { "type": "string", "enum": ["image/jpeg", "image/png", "image/webp"] },
+        "data": { "type": "string", "minLength": 10, "maxLength": 650000 },
+        "sizeBytes": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id", "ownerId", "contentType", "data", "sizeBytes", "createdAt"]
     }
   },
   "firestore": {
@@ -632,6 +646,10 @@
     "/adminAuditLogs/{logId}": {
       "schema": "AdminAuditLog",
       "description": "Immutable administrative audit logs"
+    },
+    "/media/{mediaId}": {
+      "schema": "MediaAsset",
+      "description": "Publicly readable, owner-created immutable image assets served via /api/media/:mediaId"
     }
   }
 }

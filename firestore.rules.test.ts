@@ -175,6 +175,7 @@ describe('PsiConnect Firestore Rules Static Security & Dirty Dozen Verification'
       '/contactChannels/{channelId}',
       '/platformConfig/{configId}',
       '/adminAuditLogs/{logId}',
+      '/media/{mediaId}',
     ];
     for (const col of expectedCollections) {
       expect(rulesContent).toContain(`match ${col}`);

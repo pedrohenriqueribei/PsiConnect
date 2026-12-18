@@ -22,6 +22,7 @@ import {
 import { ClinicUnit } from '../types/clinicUnit';
 import { PatientTestimonial } from '../types';
 import { db, auth, sendPasswordResetEmail, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
+import { buildUserFirestoreWritePayload } from './storage';
 import {
   collection,
   deleteDoc,
@@ -279,13 +280,11 @@ class AdminService {
       verificationRejectionReason: cleanReason,
     };
     try {
-      await setDoc(
-        doc(db, 'users', targetUser.id),
-        {
-          ...stripUndefinedDeep(updated),
-        },
-        { merge: true }
-      );
+      const payload = buildUserFirestoreWritePayload(updated, {
+        isExistingDoc: true,
+        omitServerManaged: false,
+      });
+      await setDoc(doc(db, 'users', targetUser.id), payload, { merge: true });
       await deleteDoc(doc(db, 'publicProfessionals', targetUser.id)).catch(() => {});
       await this.recordAuditLog({
         adminUid,

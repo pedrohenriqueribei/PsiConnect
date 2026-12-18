@@ -57,10 +57,285 @@ const REMOVED_DEMO_USER_IDS = new Set([
   'pat_eduardo',
 ]);
 
+const USER_ALLOWED_KEYS = new Set([
+  'id',
+  'name',
+  'email',
+  'role',
+  'isAdmin',
+  'emailVerified',
+  'verificationStatus',
+  'requestedRole',
+  'verifiedAt',
+  'verifiedBy',
+  'verificationRejectionReason',
+  'professionalType',
+  'careCategory',
+  'phone',
+  'crp',
+  'registrationNumber',
+  'ministryOrChurch',
+  'bio',
+  'hourlyRate',
+  'sessionDuration',
+  'approaches',
+  'formations',
+  'specializations',
+  'clinicalTags',
+  'isAcceptingNewPatients',
+  'avatar',
+  'city',
+  'state',
+  'defaultMeetingType',
+  'externalMeetingUrl',
+  'patientProfile',
+  'professionalProfile',
+  'clinicUnitId',
+  'clinicUnit',
+  'galleryPhotos',
+  'professionalReferences',
+  'onlineTools',
+  'customOnlineTools',
+  'inPersonLocation',
+  'mustChangePassword',
+  'passwordChangeRequestedAt',
+  'passwordChangeRequestedBy',
+  'joinedAt',
+]);
+
+const SERVER_MANAGED_USER_KEYS = new Set([
+  'id',
+  'joinedAt',
+  'email',
+  'role',
+  'isAdmin',
+  'verificationStatus',
+  'verifiedAt',
+  'verifiedBy',
+  'mustChangePassword',
+  'passwordChangeRequestedAt',
+  'passwordChangeRequestedBy',
+]);
+
+const VALID_USER_ROLES = new Set([
+  'patient',
+  'psychologist',
+  'therapist',
+  'psychoanalyst',
+  'pastor',
+  'professional',
+]);
+const VALID_PROF_TYPES = new Set(['psychologist', 'therapist', 'psychoanalyst', 'pastor']);
+const VALID_CARE_CATEGORIES = new Set(['therapy', 'biblical']);
+const VALID_VERIFICATION_STATUSES = new Set(['none', 'pending', 'approved', 'rejected']);
+const VALID_MEETING_TYPES = new Set(['native', 'external']);
+
+const USER_STRING_MAX_LENGTHS: Record<string, number> = {
+  id: 128,
+  name: 120,
+  email: 150,
+  verifiedAt: 60,
+  verifiedBy: 128,
+  verificationRejectionReason: 500,
+  phone: 30,
+  crp: 50,
+  registrationNumber: 50,
+  ministryOrChurch: 100,
+  bio: 2000,
+  avatar: 1000,
+  city: 100,
+  state: 10,
+  externalMeetingUrl: 500,
+  clinicUnitId: 128,
+  passwordChangeRequestedAt: 60,
+  passwordChangeRequestedBy: 128,
+  joinedAt: 60,
+};
+
+const USER_ARRAY_MAX_ITEMS: Record<string, number> = {
+  approaches: 30,
+  formations: 30,
+  specializations: 30,
+  clinicalTags: 40,
+  galleryPhotos: 12,
+  professionalReferences: 20,
+  onlineTools: 20,
+  customOnlineTools: 20,
+};
+
+function stripNullAndUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter(item => item !== undefined && item !== null)
+      .map(item => stripNullAndUndefinedDeep(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const proto = Object.getPrototypeOf(value);
+    if (proto !== Object.prototype && proto !== null) {
+      return value;
+    }
+    const result: Record<string, unknown> = {};
+    Object.entries(value as Record<string, unknown>).forEach(([k, v]) => {
+      if (v !== undefined && v !== null) {
+        result[k] = stripNullAndUndefinedDeep(v);
+      }
+    });
+    return result as T;
+  }
+  return value;
+}
+
+function inspectRawUserCleanupKeys(raw: Record<string, unknown>): string[] {
+  const clamped = clampUserFieldsForFirestore(raw as Partial<User>);
+  const toDelete: string[] = [];
+  for (const key of Object.keys(raw)) {
+    if (!(key in clamped)) {
+      toDelete.push(key);
+    }
+  }
+  return toDelete;
+}
+
+function clampUserFieldsForFirestore(user: Partial<User>): Record<string, unknown> {
+  const cleaned = stripNullAndUndefinedDeep(user) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+
+  for (const [key, val] of Object.entries(cleaned)) {
+    if (!USER_ALLOWED_KEYS.has(key)) continue;
+
+    if (key === 'role') {
+      if (typeof val === 'string' && VALID_USER_ROLES.has(val)) out.role = val;
+      continue;
+    }
+    if (key === 'requestedRole') {
+      if (typeof val === 'string' && VALID_USER_ROLES.has(val)) out.requestedRole = val;
+      continue;
+    }
+    if (key === 'professionalType') {
+      if (typeof val === 'string' && VALID_PROF_TYPES.has(val)) out.professionalType = val;
+      continue;
+    }
+    if (key === 'careCategory') {
+      if (typeof val === 'string' && VALID_CARE_CATEGORIES.has(val)) out.careCategory = val;
+      continue;
+    }
+    if (key === 'verificationStatus') {
+      if (typeof val === 'string' && VALID_VERIFICATION_STATUSES.has(val)) out.verificationStatus = val;
+      continue;
+    }
+    if (key === 'defaultMeetingType') {
+      if (typeof val === 'string' && VALID_MEETING_TYPES.has(val)) out.defaultMeetingType = val;
+      continue;
+    }
+    if (key === 'hourlyRate') {
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        out.hourlyRate = Math.min(50000, Math.max(0, val));
+      }
+      continue;
+    }
+    if (key === 'sessionDuration') {
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        out.sessionDuration = Math.min(240, Math.max(15, Math.round(val)));
+      }
+      continue;
+    }
+    if (key === 'avatar') {
+      if (typeof val === 'string' && val.length <= 1000) {
+        out.avatar = val;
+      }
+      continue;
+    }
+    if (key in USER_STRING_MAX_LENGTHS) {
+      if (typeof val === 'string') {
+        const trimmed = val.slice(0, USER_STRING_MAX_LENGTHS[key]);
+        if (key === 'name' && trimmed.trim().length === 0) {
+          out.name = 'Usuário PsiConnect';
+        } else {
+          out[key] = trimmed;
+        }
+      }
+      continue;
+    }
+    if (key in USER_ARRAY_MAX_ITEMS) {
+      if (Array.isArray(val)) {
+        out[key] = val.slice(0, USER_ARRAY_MAX_ITEMS[key]);
+      }
+      continue;
+    }
+    if (
+      key === 'isAdmin' ||
+      key === 'emailVerified' ||
+      key === 'isAcceptingNewPatients' ||
+      key === 'mustChangePassword'
+    ) {
+      if (typeof val === 'boolean') out[key] = val;
+      continue;
+    }
+    if (
+      key === 'patientProfile' ||
+      key === 'professionalProfile' ||
+      key === 'clinicUnit' ||
+      key === 'inPersonLocation'
+    ) {
+      if (typeof val === 'object' && val !== null && !Array.isArray(val)) {
+        out[key] = val;
+      }
+      continue;
+    }
+  }
+
+  return out;
+}
+
+export function buildUserFirestoreWritePayload(
+  user: User,
+  options: {
+    isExistingDoc: boolean;
+    omitServerManaged?: boolean;
+    cleanupKeys?: Iterable<string>;
+    extraDeletes?: string[];
+  }
+): Record<string, unknown> {
+  const payload = clampUserFieldsForFirestore(user);
+
+  if (options.omitServerManaged && options.isExistingDoc) {
+    for (const protectedKey of SERVER_MANAGED_USER_KEYS) {
+      delete payload[protectedKey];
+    }
+  }
+
+  if (options.isExistingDoc) {
+    if (typeof user.avatar === 'string' && user.avatar.length > 1000) {
+      payload.avatar = deleteField();
+    }
+    if (options.cleanupKeys) {
+      for (const key of options.cleanupKeys) {
+        if (!(key in payload)) {
+          payload[key] = deleteField();
+        }
+      }
+    }
+    if (options.extraDeletes) {
+      for (const key of options.extraDeletes) {
+        if (!(key in payload)) {
+          payload[key] = deleteField();
+        }
+      }
+    }
+  }
+
+  return payload;
+}
+
 function sanitizeUserForSession(user: User): User {
-  const copy = { ...user } as User & { passwordHash?: unknown };
-  delete copy.passwordHash;
-  return copy;
+  const raw = stripNullAndUndefinedDeep(user) as unknown as Record<string, unknown>;
+  const cleaned: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (USER_ALLOWED_KEYS.has(k)) {
+      cleaned[k] = v;
+    }
+  }
+  return cleaned as unknown as User;
 }
 
 function isExcludedAdminAccount(user: Partial<User>): boolean {
@@ -78,37 +353,48 @@ function buildPublicProfessionalPayload(user: User): PublicProfessional | null {
       : 'psychologist')) as ProfessionalType;
   const publicRole = (user.role === 'patient' ? profType : user.role) as Exclude<UserRole, 'patient' | 'admin'>;
 
-  return stripUndefinedDeep({
+  const safeAvatar =
+    typeof user.avatar === 'string' && user.avatar.length <= 1000 ? user.avatar : undefined;
+  const safeHourlyRate =
+    typeof user.hourlyRate === 'number' && Number.isFinite(user.hourlyRate)
+      ? Math.min(50000, Math.max(0, user.hourlyRate))
+      : undefined;
+  const safeDuration =
+    typeof user.sessionDuration === 'number' && Number.isFinite(user.sessionDuration)
+      ? Math.min(240, Math.max(15, Math.round(user.sessionDuration)))
+      : undefined;
+
+  return stripNullAndUndefinedDeep({
     id: user.id,
-    name: user.name,
+    name: (user.name || 'Profissional PsiConnect').slice(0, 120),
     role: publicRole,
     professionalType: profType,
     careCategory: user.careCategory || (profType === 'pastor' ? 'biblical' : 'therapy'),
-    crp: user.crp,
-    registrationNumber: user.registrationNumber,
-    ministryOrChurch: user.ministryOrChurch,
-    bio: user.bio,
-    hourlyRate: user.hourlyRate,
-    sessionDuration: user.sessionDuration,
-    approaches: user.approaches,
-    formations: user.formations,
-    specializations: user.specializations,
-    clinicalTags: user.clinicalTags,
-    avatar: user.avatar,
-    city: user.city,
-    state: user.state,
+    crp: user.crp?.slice(0, 50),
+    registrationNumber: user.registrationNumber?.slice(0, 50),
+    ministryOrChurch: user.ministryOrChurch?.slice(0, 100),
+    bio: user.bio?.slice(0, 2000),
+    hourlyRate: safeHourlyRate,
+    sessionDuration: safeDuration,
+    approaches: user.approaches?.slice(0, 30),
+    formations: user.formations?.slice(0, 30),
+    specializations: user.specializations?.slice(0, 30),
+    clinicalTags: user.clinicalTags?.slice(0, 40),
+    avatar: safeAvatar,
+    city: user.city?.slice(0, 100),
+    state: user.state?.slice(0, 10),
     defaultMeetingType: user.defaultMeetingType,
-    externalMeetingUrl: user.externalMeetingUrl,
+    externalMeetingUrl: user.externalMeetingUrl?.slice(0, 500),
     professionalProfile: user.professionalProfile,
     isAcceptingNewPatients: user.isAcceptingNewPatients,
-    clinicUnitId: user.clinicUnitId,
-    galleryPhotos: user.galleryPhotos,
-    professionalReferences: user.professionalReferences,
-    onlineTools: user.onlineTools,
-    customOnlineTools: user.customOnlineTools,
+    clinicUnitId: user.clinicUnitId?.slice(0, 128),
+    galleryPhotos: user.galleryPhotos?.slice(0, 12),
+    professionalReferences: user.professionalReferences?.slice(0, 20),
+    onlineTools: user.onlineTools?.slice(0, 20),
+    customOnlineTools: user.customOnlineTools?.slice(0, 20),
     inPersonLocation: user.inPersonLocation,
-    verifiedAt: user.verifiedAt,
-    joinedAt: user.joinedAt,
+    verifiedAt: user.verifiedAt?.slice(0, 60),
+    joinedAt: user.joinedAt?.slice(0, 60),
   });
 }
 
@@ -175,6 +461,8 @@ class StorageService {
   private activeAuthRole: UserRole | null = null;
   private activeAuthAdmin = false;
   private usersLoaded = false;
+  private knownExistingUserDocs: Set<string> = new Set();
+  private userCleanupFields: Map<string, string[]> = new Map();
 
   constructor() {
     try {
@@ -277,7 +565,15 @@ class StorageService {
           snapshot => {
             const list: User[] = [];
             snapshot.forEach(d => {
-              const sanitized = sanitizeUserForSession(d.data() as User);
+              const raw = d.data() as Record<string, unknown>;
+              this.knownExistingUserDocs.add(d.id);
+              const cleanup = inspectRawUserCleanupKeys(raw);
+              if (cleanup.length > 0) {
+                this.userCleanupFields.set(d.id, cleanup);
+              } else {
+                this.userCleanupFields.delete(d.id);
+              }
+              const sanitized = sanitizeUserForSession(raw as unknown as User);
               if (!isExcludedAdminAccount(sanitized)) {
                 list.push(sanitized);
               }
@@ -295,7 +591,15 @@ class StorageService {
           doc(db, 'users', uid),
           snap => {
             if (snap.exists()) {
-              const userObj = sanitizeUserForSession(snap.data() as User);
+              const raw = snap.data() as Record<string, unknown>;
+              this.knownExistingUserDocs.add(uid);
+              const cleanup = inspectRawUserCleanupKeys(raw);
+              if (cleanup.length > 0) {
+                this.userCleanupFields.set(uid, cleanup);
+              } else {
+                this.userCleanupFields.delete(uid);
+              }
+              const userObj = sanitizeUserForSession(raw as unknown as User);
               this.usersCache = [userObj, ...this.usersCache.filter(u => u.id !== userObj.id)];
               this.usersLoaded = true;
               this.notifyListeners();
@@ -432,6 +736,8 @@ class StorageService {
     this.invitesCache = [];
     this.checkinsCache = [];
     this.usersLoaded = false;
+    this.knownExistingUserDocs.clear();
+    this.userCleanupFields.clear();
     this.notifyListeners();
   }
 
@@ -474,7 +780,15 @@ class StorageService {
     try {
       const snap = await getDoc(doc(db, 'users', uid));
       if (snap.exists()) {
-        const user = sanitizeUserForSession(snap.data() as User);
+        const raw = snap.data() as Record<string, unknown>;
+        this.knownExistingUserDocs.add(uid);
+        const cleanup = inspectRawUserCleanupKeys(raw);
+        if (cleanup.length > 0) {
+          this.userCleanupFields.set(uid, cleanup);
+        } else {
+          this.userCleanupFields.delete(uid);
+        }
+        const user = sanitizeUserForSession(raw as unknown as User);
         this.usersCache = [user, ...this.usersCache.filter(u => u.id !== user.id)];
         this.usersLoaded = true;
         this.notifyListeners();
@@ -507,8 +821,15 @@ class StorageService {
     const sanitized = sanitizeUserForSession(user);
     const path = `users/${sanitized.id}`;
     try {
-      const cleanData = stripUndefinedDeep(sanitized);
+      const isExistingDoc = this.knownExistingUserDocs.has(sanitized.id);
+      const cleanData = buildUserFirestoreWritePayload(sanitized, {
+        isExistingDoc,
+        omitServerManaged: false,
+        cleanupKeys: this.userCleanupFields.get(sanitized.id),
+      });
       await setDoc(doc(db, 'users', sanitized.id), cleanData, { merge: true });
+      this.knownExistingUserDocs.add(sanitized.id);
+      this.userCleanupFields.delete(sanitized.id);
       this.usersCache = [sanitized, ...this.usersCache.filter(u => u.id !== sanitized.id)];
 
       // Sync PII-free public profile when professional is active
@@ -529,7 +850,7 @@ class StorageService {
           patientProfile: sanitized.patientProfile,
           updatedAt: sanitized.patientProfile.completedAt || new Date().toISOString(),
         };
-        await setDoc(doc(db, 'matchingProfiles', sanitized.id), stripUndefinedDeep(mp), { merge: true });
+        await setDoc(doc(db, 'matchingProfiles', sanitized.id), stripNullAndUndefinedDeep(mp), { merge: true });
       }
 
       this.notifyListeners();
@@ -552,10 +873,81 @@ class StorageService {
     }
 
     const path = `users/${sanitized.id}`;
-    const cleanData = stripUndefinedDeep(sanitized);
-    setDoc(doc(db, 'users', sanitized.id), cleanData, { merge: true }).catch(error => {
-      handleFirestoreError(error, OperationType.UPDATE, path);
+    const isExistingDoc = this.knownExistingUserDocs.has(sanitized.id) || existsInCache;
+    const cleanData = buildUserFirestoreWritePayload(sanitized, {
+      isExistingDoc,
+      omitServerManaged: isExistingDoc,
+      cleanupKeys: this.userCleanupFields.get(sanitized.id),
     });
+    setDoc(doc(db, 'users', sanitized.id), cleanData, { merge: true })
+      .then(() => {
+        this.knownExistingUserDocs.add(sanitized.id);
+        this.userCleanupFields.delete(sanitized.id);
+      })
+      .catch(async error => {
+        const errCode = (error as { code?: string })?.code;
+        if (errCode === 'permission-denied' && auth.currentUser?.uid === sanitized.id) {
+          try {
+            const liveSnap = await getDoc(doc(db, 'users', sanitized.id));
+            if (liveSnap.exists()) {
+              const liveRaw = liveSnap.data() as Record<string, unknown>;
+              const liveCleanup = inspectRawUserCleanupKeys(liveRaw);
+              const clampedLive = clampUserFieldsForFirestore(liveRaw as Partial<User>);
+              const repairedPayload = buildUserFirestoreWritePayload(sanitized, {
+                isExistingDoc: true,
+                omitServerManaged: true,
+                cleanupKeys: liveCleanup,
+              });
+
+              // Build minimal targeted diff payload against liveRaw to avoid touching unaffected fields
+              const diffPayload: Record<string, unknown> = {};
+              for (const [k, v] of Object.entries(repairedPayload)) {
+                const isDel =
+                  v !== null &&
+                  typeof v === 'object' &&
+                  Object.getPrototypeOf(v) !== Object.prototype &&
+                  !Array.isArray(v);
+                if (isDel) {
+                  if (k in liveRaw) {
+                    diffPayload[k] = v;
+                  }
+                } else if (!(k in liveRaw) || JSON.stringify(v) !== JSON.stringify(liveRaw[k])) {
+                  diffPayload[k] = v;
+                }
+              }
+
+              // Also overwrite any oversized/clamped non-server-managed fields present in liveRaw
+              for (const [k, v] of Object.entries(clampedLive)) {
+                if (!SERVER_MANAGED_USER_KEYS.has(k) && !(k in diffPayload)) {
+                  if (JSON.stringify(v) !== JSON.stringify(liveRaw[k])) {
+                    diffPayload[k] = v;
+                  }
+                }
+              }
+
+              if (Object.keys(diffPayload).length === 0) {
+                this.knownExistingUserDocs.add(sanitized.id);
+                this.userCleanupFields.delete(sanitized.id);
+                return;
+              }
+
+              try {
+                await updateDoc(doc(db, 'users', sanitized.id), diffPayload);
+                this.knownExistingUserDocs.add(sanitized.id);
+                this.userCleanupFields.delete(sanitized.id);
+                return;
+              } catch (retryErr) {
+                handleFirestoreError(retryErr, OperationType.UPDATE, path);
+              }
+            }
+          } catch (diagOrRetryErr) {
+            if (diagOrRetryErr instanceof Error && diagOrRetryErr.message.startsWith('{')) {
+              throw diagOrRetryErr;
+            }
+          }
+        }
+        handleFirestoreError(error, OperationType.UPDATE, path);
+      });
 
     if (isProfessionalRole(sanitized.role)) {
       const pub = buildPublicProfessionalPayload(sanitized);
@@ -575,7 +967,7 @@ class StorageService {
         patientProfile: sanitized.patientProfile,
         updatedAt: sanitized.patientProfile.completedAt || new Date().toISOString(),
       };
-      setDoc(doc(db, 'matchingProfiles', sanitized.id), stripUndefinedDeep(mp), { merge: true }).catch(error => {
+      setDoc(doc(db, 'matchingProfiles', sanitized.id), stripNullAndUndefinedDeep(mp), { merge: true }).catch(error => {
         handleFirestoreError(error, OperationType.WRITE, `matchingProfiles/${sanitized.id}`);
       });
     }
@@ -646,11 +1038,14 @@ class StorageService {
       verifiedBy: adminUid,
       verificationRejectionReason: undefined,
     });
-    const firestorePayload = {
-      ...stripUndefinedDeep(updated),
-      verificationRejectionReason: deleteField(),
-    };
+    const firestorePayload = buildUserFirestoreWritePayload(updated, {
+      isExistingDoc: true,
+      omitServerManaged: false,
+      cleanupKeys: this.userCleanupFields.get(updated.id),
+      extraDeletes: ['verificationRejectionReason'],
+    });
     await setDoc(doc(db, 'users', updated.id), firestorePayload, { merge: true });
+    this.userCleanupFields.delete(updated.id);
     const pub = buildPublicProfessionalPayload(updated);
     if (pub) {
       await setDoc(doc(db, 'publicProfessionals', updated.id), pub, { merge: true });
@@ -670,7 +1065,13 @@ class StorageService {
       verifiedBy: adminUid,
       verificationRejectionReason: reason.trim() || 'Registro profissional não validado.',
     });
-    await setDoc(doc(db, 'users', updated.id), stripUndefinedDeep(updated), { merge: true });
+    const firestorePayload = buildUserFirestoreWritePayload(updated, {
+      isExistingDoc: true,
+      omitServerManaged: false,
+      cleanupKeys: this.userCleanupFields.get(updated.id),
+    });
+    await setDoc(doc(db, 'users', updated.id), firestorePayload, { merge: true });
+    this.userCleanupFields.delete(updated.id);
     this.usersCache = [updated, ...this.usersCache.filter(u => u.id !== updated.id)];
     this.notifyListeners();
     return updated;

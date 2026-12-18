@@ -199,6 +199,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
         dataUrl
       );
       setAvatar(storageUrl);
+      updateProfile({ avatar: storageUrl });
       setAvatarFeedbackMsg('Foto de perfil salva com sucesso!');
       setTimeout(() => setAvatarFeedbackMsg(null), 4000);
     } catch (err: any) {
@@ -251,6 +252,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
         dataUrl
       );
       setAvatar(storageUrl);
+      updateProfile({ avatar: storageUrl });
       setAvatarFeedbackMsg('Foto tirada com a câmera e aplicada com sucesso!');
       setTimeout(() => setAvatarFeedbackMsg(null), 4000);
     } catch (err: any) {

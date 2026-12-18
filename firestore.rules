@@ -229,7 +229,8 @@ service cloud.firestore {
           )
           || (
             isOwner(userId)
-            && resource.data.get('mustChangePassword', false) == true
+            && 'mustChangePassword' in resource.data
+            && resource.data.mustChangePassword == true
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'mustChangePassword', 'passwordChangeRequestedAt', 'passwordChangeRequestedBy', 'passwordHash'
             ])
@@ -245,29 +246,25 @@ service cloud.firestore {
             && (
               isAdmin()
               || (
-            isOwner(userId)
-            && request.resource.data.role == resource.data.role
-            && (
-              request.resource.data.email == resource.data.email
-              || ('email' in request.auth.token && request.resource.data.email == request.auth.token.email)
-            )
-            && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == resource.data.get('isAdmin', false))
-            && (
-              !('verificationStatus' in request.resource.data)
-              || request.resource.data.verificationStatus == resource.data.get('verificationStatus', 'none')
-              || (request.resource.data.verificationStatus == 'pending' && resource.data.get('verificationStatus', 'none') != 'approved')
-            )
-            && (
-              !('verifiedAt' in request.resource.data)
-              || request.resource.data.verifiedAt == resource.data.get('verifiedAt', '')
-            )
-            && (
-              !('verifiedBy' in request.resource.data)
-              || request.resource.data.verifiedBy == resource.data.get('verifiedBy', '')
-            )
-            && request.resource.data.get('mustChangePassword', false) == resource.data.get('mustChangePassword', false)
-            && request.resource.data.get('passwordChangeRequestedAt', '') == resource.data.get('passwordChangeRequestedAt', '')
-            && request.resource.data.get('passwordChangeRequestedBy', '') == resource.data.get('passwordChangeRequestedBy', '')
+                isOwner(userId)
+                && request.resource.data.role == resource.data.role
+                && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                  'id', 'joinedAt', 'role', 'isAdmin',
+                  'verifiedAt', 'verifiedBy', 'mustChangePassword',
+                  'passwordChangeRequestedAt', 'passwordChangeRequestedBy'
+                ])
+                && (
+                  !('email' in request.resource.data.diff(resource.data).affectedKeys())
+                  || request.resource.data.email.lower() == resource.data.email.lower()
+                  || ('email' in request.auth.token && request.resource.data.email.lower() == request.auth.token.email.lower())
+                )
+                && (
+                  !('verificationStatus' in request.resource.data.diff(resource.data).affectedKeys())
+                  || (
+                    request.resource.data.verificationStatus == 'pending'
+                    && (!('verificationStatus' in resource.data) || resource.data.verificationStatus != 'approved')
+                  )
+                )
               )
             )
           )
@@ -1165,6 +1162,33 @@ service cloud.firestore {
         && isValidAdminAuditLogSchema(request.resource.data, logId)
         && request.resource.data.adminUid == request.auth.uid;
       allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // 24. /media/{mediaId} (Immutable Uploaded Image Assets)
+    // =========================================================================
+    function isValidMediaAssetSchema(data, mediaId) {
+      let allowedKeys = ['id', 'ownerId', 'contentType', 'data', 'sizeBytes', 'createdAt'];
+      return data.keys().hasAll(allowedKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.id == mediaId
+        && data.ownerId is string && data.ownerId == request.auth.uid
+        && data.contentType in ['image/jpeg', 'image/png', 'image/webp']
+        && data.data is string && data.data.size() >= 10 && data.data.size() <= 650000
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 500000
+        && data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 60;
+    }
+
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(mediaId)
+        && isValidMediaAssetSchema(request.resource.data, mediaId);
+      allow update: if false;
+      allow delete: if isSignedIn()
+        && isValidId(mediaId)
+        && (resource.data.ownerId == request.auth.uid || isAdmin());
     }
   }
 }
