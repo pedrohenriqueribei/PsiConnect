@@ -31,8 +31,10 @@ export const auth = getAuth(app);
 auth.languageCode = 'pt-BR';
 export const googleProvider = new GoogleAuthProvider();
 
-// Initialize Firebase Storage
+// Initialize Firebase Storage (with short retry ceiling so unprovisioned buckets fall back fast)
 export const firebaseStorage = getStorage(app);
+firebaseStorage.maxOperationRetryTime = 4000;
+firebaseStorage.maxUploadRetryTime = 4000;
 
 // Error handler types conforming to Firebase skill specifications
 export enum OperationType {
@@ -175,8 +177,14 @@ function isStorageUnavailableError(err: unknown): boolean {
     code === 'storage/project-not-found' ||
     code === 'storage/unauthenticated' ||
     code === 'storage/unauthorized' ||
+    code === 'storage/retry-limit-exceeded' ||
+    code === 'storage/app-deleted' ||
+    code === 'storage/invalid-url' ||
     msg.includes('storage/unknown') ||
+    msg.includes('retry-limit-exceeded') ||
     msg.includes('not found') ||
+    msg.includes('404') ||
+    msg.includes('403') ||
     msg.includes('cors') ||
     msg.includes('network')
   );

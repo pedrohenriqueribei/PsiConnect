@@ -188,11 +188,39 @@ service cloud.firestore {
         && isSafeOptionalString(data, 'passwordChangeRequestedBy', 128);
     }
 
-    function isValidAdminPasswordChangeUpdate(data) {
-      return !('passwordHash' in data)
-        && data.mustChangePassword is bool
-        && isSafeOptionalString(data, 'passwordChangeRequestedAt', 60)
-        && isSafeOptionalString(data, 'passwordChangeRequestedBy', 128);
+    function isValidUserUpdateSchema(data, userId) {
+      let allowedKeys = [
+        'id', 'name', 'email', 'role', 'isAdmin', 'emailVerified',
+        'verificationStatus', 'requestedRole', 'verifiedAt', 'verifiedBy',
+        'verificationRejectionReason', 'professionalType', 'careCategory',
+        'phone', 'crp', 'registrationNumber', 'ministryOrChurch', 'bio',
+        'hourlyRate', 'sessionDuration', 'approaches', 'formations',
+        'specializations', 'clinicalTags', 'isAcceptingNewPatients', 'avatar',
+        'city', 'state', 'defaultMeetingType', 'externalMeetingUrl',
+        'patientProfile', 'professionalProfile', 'clinicUnitId', 'clinicUnit',
+        'galleryPhotos', 'professionalReferences', 'onlineTools',
+        'customOnlineTools', 'inPersonLocation', 'mustChangePassword',
+        'passwordChangeRequestedAt', 'passwordChangeRequestedBy', 'joinedAt'
+      ];
+      return data.keys().hasAll(['id', 'name', 'email', 'role', 'joinedAt'])
+        && data.keys().hasOnly(allowedKeys)
+        && !('passwordHash' in data)
+        && data.id == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && isValidRole(data.role)
+        && data.joinedAt is string && data.joinedAt.size() <= 60
+        && isSafeOptionalString(data, 'avatar', 1000)
+        && isSafeOptionalString(data, 'bio', 2000)
+        && isSafeOptionalString(data, 'phone', 30)
+        && isSafeOptionalString(data, 'crp', 50)
+        && isSafeOptionalString(data, 'registrationNumber', 50)
+        && isSafeOptionalString(data, 'ministryOrChurch', 100)
+        && isSafeOptionalString(data, 'city', 100)
+        && isSafeOptionalString(data, 'state', 10)
+        && isSafeOptionalString(data, 'externalMeetingUrl', 500)
+        && isSafeOptionalNumber(data, 'hourlyRate', 0, 50000)
+        && isSafeOptionalNumber(data, 'sessionDuration', 15, 240);
     }
 
     match /users/{userId} {
@@ -219,55 +247,64 @@ service cloud.firestore {
 
       // Owner cannot self-promote role/verificationStatus/isAdmin; admin can verify professionals
       allow update: if isValidId(userId)
+        && isValidUserUpdateSchema(request.resource.data, userId)
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.joinedAt == resource.data.joinedAt
         && (
           (
-            isAdmin()
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'mustChangePassword', 'passwordChangeRequestedAt', 'passwordChangeRequestedBy', 'passwordHash'
-            ])
-            && isValidAdminPasswordChangeUpdate(request.resource.data)
-          )
-          || (
             isOwner(userId)
-            && 'mustChangePassword' in resource.data
-            && resource.data.mustChangePassword == true
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              'mustChangePassword', 'passwordChangeRequestedAt', 'passwordChangeRequestedBy', 'passwordHash'
-            ])
-            && request.resource.data.mustChangePassword == false
-            && !('passwordChangeRequestedAt' in request.resource.data)
-            && !('passwordChangeRequestedBy' in request.resource.data)
-            && !('passwordHash' in request.resource.data)
-          )
-          || (
-            isValidUserSchema(request.resource.data, userId)
-            && request.resource.data.id == resource.data.id
-            && request.resource.data.joinedAt == resource.data.joinedAt
+            && request.resource.data.role == resource.data.role
             && (
-              isAdmin()
+              request.resource.data.email == resource.data.email
+              || ('email' in request.auth.token && request.resource.data.email == request.auth.token.email)
+            )
+            && (
+              (!('isAdmin' in request.resource.data) && !('isAdmin' in resource.data))
+              || ('isAdmin' in request.resource.data && 'isAdmin' in resource.data && request.resource.data.isAdmin == resource.data.isAdmin)
+            )
+            && (
+              (!('verifiedAt' in request.resource.data) && !('verifiedAt' in resource.data))
+              || ('verifiedAt' in request.resource.data && 'verifiedAt' in resource.data && request.resource.data.verifiedAt == resource.data.verifiedAt)
+            )
+            && (
+              (!('verifiedBy' in request.resource.data) && !('verifiedBy' in resource.data))
+              || ('verifiedBy' in request.resource.data && 'verifiedBy' in resource.data && request.resource.data.verifiedBy == resource.data.verifiedBy)
+            )
+            && (
+              (
+                (
+                  (!('mustChangePassword' in request.resource.data) && !('mustChangePassword' in resource.data))
+                  || ('mustChangePassword' in request.resource.data && 'mustChangePassword' in resource.data && request.resource.data.mustChangePassword == resource.data.mustChangePassword)
+                )
+                && (
+                  (!('passwordChangeRequestedAt' in request.resource.data) && !('passwordChangeRequestedAt' in resource.data))
+                  || ('passwordChangeRequestedAt' in request.resource.data && 'passwordChangeRequestedAt' in resource.data && request.resource.data.passwordChangeRequestedAt == resource.data.passwordChangeRequestedAt)
+                )
+                && (
+                  (!('passwordChangeRequestedBy' in request.resource.data) && !('passwordChangeRequestedBy' in resource.data))
+                  || ('passwordChangeRequestedBy' in request.resource.data && 'passwordChangeRequestedBy' in resource.data && request.resource.data.passwordChangeRequestedBy == resource.data.passwordChangeRequestedBy)
+                )
+              )
               || (
-                isOwner(userId)
-                && request.resource.data.role == resource.data.role
-                && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-                  'id', 'joinedAt', 'role', 'isAdmin',
-                  'verifiedAt', 'verifiedBy', 'mustChangePassword',
-                  'passwordChangeRequestedAt', 'passwordChangeRequestedBy'
-                ])
-                && (
-                  !('email' in request.resource.data.diff(resource.data).affectedKeys())
-                  || request.resource.data.email.lower() == resource.data.email.lower()
-                  || ('email' in request.auth.token && request.resource.data.email.lower() == request.auth.token.email.lower())
-                )
-                && (
-                  !('verificationStatus' in request.resource.data.diff(resource.data).affectedKeys())
-                  || (
-                    request.resource.data.verificationStatus == 'pending'
-                    && (!('verificationStatus' in resource.data) || resource.data.verificationStatus != 'approved')
-                  )
-                )
+                'mustChangePassword' in resource.data
+                && resource.data.mustChangePassword == true
+                && 'mustChangePassword' in request.resource.data
+                && request.resource.data.mustChangePassword == false
+                && !('passwordChangeRequestedAt' in request.resource.data)
+                && !('passwordChangeRequestedBy' in request.resource.data)
+              )
+            )
+            && (
+              (!('verificationStatus' in request.resource.data) && !('verificationStatus' in resource.data))
+              || ('verificationStatus' in request.resource.data && 'verificationStatus' in resource.data && request.resource.data.verificationStatus == resource.data.verificationStatus)
+              || (
+                'verificationStatus' in request.resource.data
+                && request.resource.data.verificationStatus == 'pending'
+                && (!('verificationStatus' in resource.data) || resource.data.verificationStatus != 'approved')
               )
             )
           )
+          || isAdmin()
         );
 
       // Allow admin to delete legacy accidental /users/{adminUid} doc during isolation cleanup

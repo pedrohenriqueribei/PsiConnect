@@ -859,7 +859,7 @@ class StorageService {
     }
   }
 
-  updateUser(updated: User): void {
+  async updateUser(updated: User, patch?: Partial<User>): Promise<void> {
     const sanitized = sanitizeUserForSession(updated);
     const existsInCache = this.usersCache.some(u => u.id === sanitized.id);
     this.usersCache = existsInCache
@@ -874,103 +874,140 @@ class StorageService {
 
     const path = `users/${sanitized.id}`;
     const isExistingDoc = this.knownExistingUserDocs.has(sanitized.id) || existsInCache;
-    const cleanData = buildUserFirestoreWritePayload(sanitized, {
-      isExistingDoc,
-      omitServerManaged: isExistingDoc,
-      cleanupKeys: this.userCleanupFields.get(sanitized.id),
-    });
-    setDoc(doc(db, 'users', sanitized.id), cleanData, { merge: true })
-      .then(() => {
+    const cleanupKeys = this.userCleanupFields.get(sanitized.id);
+
+    const writeUserDoc = async (): Promise<void> => {
+      if (isExistingDoc && patch) {
+        const clampedPatch = clampUserFieldsForFirestore(patch);
+        for (const protectedKey of SERVER_MANAGED_USER_KEYS) {
+          delete clampedPatch[protectedKey];
+        }
+        if ('avatar' in patch && typeof patch.avatar === 'string' && patch.avatar.length > 1000) {
+          clampedPatch.avatar = deleteField();
+        }
+        if (cleanupKeys) {
+          for (const key of cleanupKeys) {
+            if (!(key in clampedPatch)) {
+              clampedPatch[key] = deleteField();
+            }
+          }
+        }
+        if (Object.keys(clampedPatch).length === 0) {
+          return;
+        }
+        try {
+          await updateDoc(doc(db, 'users', sanitized.id), clampedPatch);
+          this.knownExistingUserDocs.add(sanitized.id);
+          this.userCleanupFields.delete(sanitized.id);
+          return;
+        } catch (patchErr) {
+          const patchCode = (patchErr as { code?: string })?.code;
+          if (patchCode !== 'not-found' && patchCode !== 'permission-denied') {
+            handleFirestoreError(patchErr, OperationType.UPDATE, path);
+          }
+        }
+      }
+
+      const cleanData = buildUserFirestoreWritePayload(sanitized, {
+        isExistingDoc,
+        omitServerManaged: isExistingDoc,
+        cleanupKeys,
+      });
+
+      try {
+        await setDoc(doc(db, 'users', sanitized.id), cleanData, { merge: true });
         this.knownExistingUserDocs.add(sanitized.id);
         this.userCleanupFields.delete(sanitized.id);
-      })
-      .catch(async error => {
+      } catch (error) {
         const errCode = (error as { code?: string })?.code;
         if (errCode === 'permission-denied' && auth.currentUser?.uid === sanitized.id) {
-          try {
-            const liveSnap = await getDoc(doc(db, 'users', sanitized.id));
-            if (liveSnap.exists()) {
-              const liveRaw = liveSnap.data() as Record<string, unknown>;
-              const liveCleanup = inspectRawUserCleanupKeys(liveRaw);
-              const clampedLive = clampUserFieldsForFirestore(liveRaw as Partial<User>);
-              const repairedPayload = buildUserFirestoreWritePayload(sanitized, {
-                isExistingDoc: true,
-                omitServerManaged: true,
-                cleanupKeys: liveCleanup,
-              });
+          const liveSnap = await getDoc(doc(db, 'users', sanitized.id));
+          if (liveSnap.exists()) {
+            const liveRaw = liveSnap.data() as Record<string, unknown>;
+            const liveCleanup = inspectRawUserCleanupKeys(liveRaw);
+            const clampedLive = clampUserFieldsForFirestore(liveRaw as Partial<User>);
+            const repairedPayload = buildUserFirestoreWritePayload(sanitized, {
+              isExistingDoc: true,
+              omitServerManaged: true,
+              cleanupKeys: liveCleanup,
+            });
 
-              // Build minimal targeted diff payload against liveRaw to avoid touching unaffected fields
-              const diffPayload: Record<string, unknown> = {};
-              for (const [k, v] of Object.entries(repairedPayload)) {
-                const isDel =
-                  v !== null &&
-                  typeof v === 'object' &&
-                  Object.getPrototypeOf(v) !== Object.prototype &&
-                  !Array.isArray(v);
-                if (isDel) {
-                  if (k in liveRaw) {
-                    diffPayload[k] = v;
-                  }
-                } else if (!(k in liveRaw) || JSON.stringify(v) !== JSON.stringify(liveRaw[k])) {
+            // Build minimal targeted diff payload against liveRaw to avoid touching unaffected fields
+            const diffPayload: Record<string, unknown> = {};
+            for (const [k, v] of Object.entries(repairedPayload)) {
+              const isDel =
+                v !== null &&
+                typeof v === 'object' &&
+                Object.getPrototypeOf(v) !== Object.prototype &&
+                !Array.isArray(v);
+              if (isDel) {
+                if (k in liveRaw) {
+                  diffPayload[k] = v;
+                }
+              } else if (!(k in liveRaw) || JSON.stringify(v) !== JSON.stringify(liveRaw[k])) {
+                diffPayload[k] = v;
+              }
+            }
+
+            // Also overwrite any oversized/clamped non-server-managed fields present in liveRaw
+            for (const [k, v] of Object.entries(clampedLive)) {
+              if (!SERVER_MANAGED_USER_KEYS.has(k) && !(k in diffPayload)) {
+                if (JSON.stringify(v) !== JSON.stringify(liveRaw[k])) {
                   diffPayload[k] = v;
                 }
               }
-
-              // Also overwrite any oversized/clamped non-server-managed fields present in liveRaw
-              for (const [k, v] of Object.entries(clampedLive)) {
-                if (!SERVER_MANAGED_USER_KEYS.has(k) && !(k in diffPayload)) {
-                  if (JSON.stringify(v) !== JSON.stringify(liveRaw[k])) {
-                    diffPayload[k] = v;
-                  }
-                }
-              }
-
-              if (Object.keys(diffPayload).length === 0) {
-                this.knownExistingUserDocs.add(sanitized.id);
-                this.userCleanupFields.delete(sanitized.id);
-                return;
-              }
-
-              try {
-                await updateDoc(doc(db, 'users', sanitized.id), diffPayload);
-                this.knownExistingUserDocs.add(sanitized.id);
-                this.userCleanupFields.delete(sanitized.id);
-                return;
-              } catch (retryErr) {
-                handleFirestoreError(retryErr, OperationType.UPDATE, path);
-              }
             }
-          } catch (diagOrRetryErr) {
-            if (diagOrRetryErr instanceof Error && diagOrRetryErr.message.startsWith('{')) {
-              throw diagOrRetryErr;
+
+            if (Object.keys(diffPayload).length === 0) {
+              this.knownExistingUserDocs.add(sanitized.id);
+              this.userCleanupFields.delete(sanitized.id);
+              return;
+            }
+
+            try {
+              await updateDoc(doc(db, 'users', sanitized.id), diffPayload);
+              this.knownExistingUserDocs.add(sanitized.id);
+              this.userCleanupFields.delete(sanitized.id);
+              return;
+            } catch (retryErr) {
+              handleFirestoreError(retryErr, OperationType.UPDATE, path);
             }
           }
         }
         handleFirestoreError(error, OperationType.UPDATE, path);
-      });
-
-    if (isProfessionalRole(sanitized.role)) {
-      const pub = buildPublicProfessionalPayload(sanitized);
-      if (pub) {
-        this.publicProfessionalsCache = [pub, ...this.publicProfessionalsCache.filter(p => p.id !== pub.id)];
-        setDoc(doc(db, 'publicProfessionals', sanitized.id), pub, { merge: true }).catch(error => {
-          handleFirestoreError(error, OperationType.WRITE, `publicProfessionals/${sanitized.id}`);
-        });
       }
-    }
+    };
 
-    if (sanitized.role === 'patient' && sanitized.patientProfile) {
-      const mp: MatchingProfile = {
-        id: sanitized.id,
-        patientId: sanitized.id,
-        displayInitials: getInitialsLabel(sanitized.name),
-        patientProfile: sanitized.patientProfile,
-        updatedAt: sanitized.patientProfile.completedAt || new Date().toISOString(),
-      };
-      setDoc(doc(db, 'matchingProfiles', sanitized.id), stripNullAndUndefinedDeep(mp), { merge: true }).catch(error => {
-        handleFirestoreError(error, OperationType.WRITE, `matchingProfiles/${sanitized.id}`);
-      });
-    }
+    const syncPublicDoc = async (): Promise<void> => {
+      if (isProfessionalRole(sanitized.role) && sanitized.verificationStatus === 'approved') {
+        const pub = buildPublicProfessionalPayload(sanitized);
+        if (pub) {
+          this.publicProfessionalsCache = [pub, ...this.publicProfessionalsCache.filter(p => p.id !== pub.id)];
+          try {
+            await setDoc(doc(db, 'publicProfessionals', sanitized.id), pub, { merge: true });
+          } catch (error) {
+            handleFirestoreError(error, OperationType.WRITE, `publicProfessionals/${sanitized.id}`);
+          }
+        }
+      }
+
+      if (sanitized.role === 'patient' && sanitized.patientProfile) {
+        const mp: MatchingProfile = {
+          id: sanitized.id,
+          patientId: sanitized.id,
+          displayInitials: getInitialsLabel(sanitized.name),
+          patientProfile: sanitized.patientProfile,
+          updatedAt: sanitized.patientProfile.completedAt || new Date().toISOString(),
+        };
+        try {
+          await setDoc(doc(db, 'matchingProfiles', sanitized.id), stripNullAndUndefinedDeep(mp), { merge: true });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, `matchingProfiles/${sanitized.id}`);
+        }
+      }
+    };
+
+    await Promise.all([writeUserDoc(), syncPublicDoc()]);
   }
 
   /**

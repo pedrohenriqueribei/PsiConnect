@@ -54,7 +54,7 @@ interface AuthContextType {
   refreshEmailVerification: () => Promise<boolean>;
   signInWithGoogle: (preferredRole?: UserRole) => Promise<{ success: boolean; error?: string; user?: User }>;
   logout: () => Promise<void>;
-  updateProfile: (updatedData: Partial<User>) => void;
+  updateProfile: (updatedData: Partial<User>) => Promise<void>;
   requestProfessionalVerification: (payload: {
     professionalType: ProfessionalType;
     registrationNumber?: string;
@@ -730,7 +730,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsAdmin(false);
   };
 
-  const updateProfile = (updatedData: Partial<User>) => {
+  const updateProfile = async (updatedData: Partial<User>): Promise<void> => {
     if (!user || user.role === 'admin' || isAdmin) return;
     // Strip privilege escalation fields from self-service profile updates
     const safeUpdate = { ...updatedData };
@@ -744,8 +744,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     delete safeUpdate.passwordChangeRequestedBy;
 
     const updated: User = { ...user, ...safeUpdate };
-    storage.updateUser(updated);
     setUser(updated);
+    await storage.updateUser(updated, safeUpdate);
   };
 
   const requestProfessionalVerification = async (payload: {

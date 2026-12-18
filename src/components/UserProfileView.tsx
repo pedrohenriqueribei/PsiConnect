@@ -199,11 +199,24 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
         dataUrl
       );
       setAvatar(storageUrl);
-      updateProfile({ avatar: storageUrl });
+      await updateProfile({ avatar: storageUrl });
       setAvatarFeedbackMsg('Foto de perfil salva com sucesso!');
       setTimeout(() => setAvatarFeedbackMsg(null), 4000);
     } catch (err: any) {
-      setAvatarErrorMsg(err?.message || 'Erro ao enviar a foto selecionada.');
+      setAvatar(user.avatar || '');
+      const rawMsg = err?.message || '';
+      if (rawMsg.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(rawMsg) as { path?: string; error?: string };
+          setAvatarErrorMsg(
+            `Não foi possível salvar a foto no banco de dados (erro de permissão${parsed.path ? ` em ${parsed.path}` : ''}).`
+          );
+        } catch {
+          setAvatarErrorMsg('Não foi possível salvar a foto no banco de dados (erro de permissão).');
+        }
+      } else {
+        setAvatarErrorMsg(rawMsg || 'Erro ao enviar a foto selecionada.');
+      }
     } finally {
       setIsProcessingImage(false);
     }
@@ -252,11 +265,24 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
         dataUrl
       );
       setAvatar(storageUrl);
-      updateProfile({ avatar: storageUrl });
+      await updateProfile({ avatar: storageUrl });
       setAvatarFeedbackMsg('Foto tirada com a câmera e aplicada com sucesso!');
       setTimeout(() => setAvatarFeedbackMsg(null), 4000);
     } catch (err: any) {
-      setAvatarErrorMsg(err?.message || 'Erro ao enviar foto capturada.');
+      setAvatar(user.avatar || '');
+      const rawMsg = err?.message || '';
+      if (rawMsg.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(rawMsg) as { path?: string };
+          setAvatarErrorMsg(
+            `Não foi possível salvar a foto no banco de dados (erro de permissão${parsed.path ? ` em ${parsed.path}` : ''}).`
+          );
+        } catch {
+          setAvatarErrorMsg('Não foi possível salvar a foto no banco de dados (erro de permissão).');
+        }
+      } else {
+        setAvatarErrorMsg(rawMsg || 'Erro ao enviar foto capturada.');
+      }
     } finally {
       setIsProcessingImage(false);
     }
@@ -675,9 +701,10 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaveLoading(true);
+    setAvatarErrorMsg(null);
 
     const resolvedPrimaryApproach =
       primaryApproach === CUSTOM_APPROACH_VALUE
@@ -778,14 +805,28 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
       };
     }
 
-    updateProfile(updatedData);
-
-    setTimeout(() => {
-      setSaveLoading(false);
+    try {
+      await updateProfile(updatedData);
       setSaveSuccess(true);
       window.scrollTo({ top: 0, behavior: 'smooth' });
       setTimeout(() => setSaveSuccess(false), 4500);
-    }, 400);
+    } catch (err: any) {
+      const rawMsg = err?.message || '';
+      if (rawMsg.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(rawMsg) as { path?: string };
+          setAvatarErrorMsg(
+            `Não foi possível salvar as alterações do perfil no banco de dados${parsed.path ? ` (${parsed.path})` : ''}.`
+          );
+        } catch {
+          setAvatarErrorMsg('Não foi possível salvar as alterações do perfil no banco de dados.');
+        }
+      } else {
+        setAvatarErrorMsg(rawMsg || 'Erro ao salvar alterações do perfil.');
+      }
+    } finally {
+      setSaveLoading(false);
+    }
   };
 
   const getUserRoleLabel = () => {
@@ -1246,7 +1287,10 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={() => setIsCameraModalOpen(true)}
+              onClick={() => {
+                setCameraTarget('avatar');
+                setIsCameraModalOpen(true);
+              }}
               className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-sky-200 dark:border-sky-800 hover:border-sky-500 hover:shadow-md transition-all text-left flex items-start gap-3.5 group cursor-pointer"
             >
               <div className="w-10 h-10 rounded-xl bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 flex items-center justify-center shrink-0 group-hover:bg-sky-700 group-hover:text-white transition-colors">
