@@ -4,6 +4,7 @@ import { processClinicPhotoFile } from '../../utils/imageUtils';
 import { CameraCaptureModal } from '../CameraCaptureModal';
 import { SAMPLE_CLINIC_PHOTOS } from '../../services/clinicUnitStorage';
 import { uploadMediaToStorage } from '../../services/firebase';
+import { MediaImage } from '../MediaImage';
 import {
   Image as ImageIcon,
   Plus,
@@ -728,7 +729,7 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
                       className="aspect-4/3 relative overflow-hidden bg-slate-900 cursor-pointer"
                       onClick={() => handleOpenLightbox(photo)}
                     >
-                      <img
+                      <MediaImage
                         src={photo.url}
                         alt={photo.label || 'Foto da clínica'}
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -961,7 +962,7 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
                           className="aspect-4/3 relative overflow-hidden bg-slate-900 cursor-pointer"
                           onClick={() => handleOpenLightbox(photo)}
                         >
-                          <img
+                          <MediaImage
                             src={photo.url}
                             alt={photo.label || 'Foto da clínica'}
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
@@ -1045,7 +1046,7 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
             <div className="bg-slate-950 rounded-3xl overflow-hidden border border-slate-800 shadow-2xl relative">
               {/* Theater Stage */}
               <div className="relative aspect-16/9 sm:aspect-21/9 max-h-[500px] w-full bg-black flex items-center justify-center overflow-hidden">
-                <img
+                <MediaImage
                   src={currentShowcasePhoto.url}
                   alt={currentShowcasePhoto.label || 'Foto da clínica'}
                   className="w-full h-full object-contain mx-auto select-none transition-all duration-500"
@@ -1147,7 +1148,7 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
                         : 'border-transparent opacity-60 hover:opacity-100'
                     }`}
                   >
-                    <img src={p.url} alt={p.label} className="w-full h-full object-cover" />
+                    <MediaImage src={p.url} alt={p.label} className="w-full h-full object-cover" />
                   </button>
                 ))}
               </div>
@@ -1221,7 +1222,7 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
                       className="w-16 h-12 rounded-xl overflow-hidden bg-slate-900 shrink-0 cursor-pointer border border-slate-200 dark:border-slate-700 relative group"
                       onClick={() => handleOpenLightbox(photo)}
                     >
-                      <img src={photo.url} alt={photo.label} className="w-full h-full object-cover" />
+                      <MediaImage src={photo.url} alt={photo.label} className="w-full h-full object-cover" />
                       <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white">
                         <Eye className="w-3.5 h-3.5" />
                       </div>
@@ -1440,7 +1441,7 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
                 }}
                 className="max-h-full max-w-full flex items-center justify-center"
               >
-                <img
+                <MediaImage
                   src={currentLightboxPhoto.url}
                   alt={currentLightboxPhoto.label || 'Foto da clínica'}
                   className="max-h-[64vh] w-auto max-w-full object-contain mx-auto select-none rounded-lg"
@@ -1515,7 +1516,7 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
                         : 'border-transparent opacity-50 hover:opacity-100'
                     }`}
                   >
-                    <img src={p.url} alt={p.label} className="w-full h-full object-cover" />
+                    <MediaImage src={p.url} alt={p.label} className="w-full h-full object-cover" />
                   </button>
                 ))}
               </div>
@@ -1692,7 +1693,7 @@ export const ClinicPhotoGallery: React.FC<ClinicPhotoGalleryProps> = ({
                 {/* Preview Thumbnail */}
                 {newPhotoUrl && (
                   <div className="mt-2 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 aspect-16/9 bg-slate-100 dark:bg-slate-800 relative">
-                    <img
+                    <MediaImage
                       src={newPhotoUrl}
                       alt="Prévia"
                       className="w-full h-full object-cover"

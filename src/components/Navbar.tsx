@@ -5,6 +5,7 @@ import { clinicalFormStorage } from '../services/clinicalFormStorage';
 import { BrandLogo } from './BrandLogo';
 import { ThemeToggle } from './ThemeToggle';
 import { GlobalSearchBar } from './GlobalSearchBar';
+import { MediaImage } from './MediaImage';
 import { KnowledgeArticle } from '../data/knowledgeArticles';
 import { 
   User as UserIcon, 
@@ -351,11 +352,16 @@ export const Navbar: React.FC<NavbarProps> = ({
                 className="flex items-center gap-2.5 py-1.5 px-3 rounded-xl border border-slate-200 dark:border-slate-700 hover:border-slate-300 dark:hover:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors text-left"
               >
                 {user.avatar ? (
-                  <img
+                  <MediaImage
                     src={user.avatar}
                     alt={user.name}
                     referrerPolicy="no-referrer"
                     className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-slate-700"
+                    fallback={
+                      <div className="w-8 h-8 rounded-full bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 font-semibold flex items-center justify-center text-xs">
+                        {user.name.charAt(0)}
+                      </div>
+                    }
                   />
                 ) : (
                   <div className="w-8 h-8 rounded-full bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 font-semibold flex items-center justify-center text-xs">
@@ -648,11 +654,16 @@ export const Navbar: React.FC<NavbarProps> = ({
               {user && (
                 <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-3">
                   {user.avatar ? (
-                    <img
+                    <MediaImage
                       src={user.avatar}
                       alt={user.name}
                       referrerPolicy="no-referrer"
                       className="w-10 h-10 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                      fallback={
+                        <div className="w-10 h-10 rounded-full bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 font-bold flex items-center justify-center text-sm shrink-0">
+                          {user.name.charAt(0)}
+                        </div>
+                      }
                     />
                   ) : (
                     <div className="w-10 h-10 rounded-full bg-sky-100 dark:bg-sky-950/80 text-sky-800 dark:text-sky-300 font-bold flex items-center justify-center text-sm shrink-0">

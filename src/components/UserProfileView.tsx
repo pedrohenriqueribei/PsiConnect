@@ -65,6 +65,7 @@ import { processImageFile, processClinicPhotoFile } from '../utils/imageUtils';
 import { maskPhone, maskCEP, fetchAddressByCEP } from '../utils/maskUtils';
 import { PROFESSIONAL_GALLERY_PRESETS } from '../data/professionalGalleryPresets';
 import { uploadMediaToStorage } from '../services/firebase';
+import { MediaImage } from './MediaImage';
 
 const AGE_GROUP_LABELS: Record<AgeGroup, string> = {
   '18-25': '18 a 25 anos (Jovem Adulto)',
@@ -967,11 +968,16 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
             >
               <div className="w-full h-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 relative">
                 {avatar ? (
-                  <img
+                  <MediaImage
                     src={avatar}
                     alt={user.name}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover object-top"
+                    fallback={
+                      <div className="w-full h-full bg-gradient-to-tr from-sky-600 to-indigo-700 text-white flex items-center justify-center text-4xl font-['Lora',Georgia,serif] font-bold">
+                        {user.name.charAt(0)}
+                      </div>
+                    }
                   />
                 ) : (
                   <div className="w-full h-full bg-gradient-to-tr from-sky-600 to-indigo-700 text-white flex items-center justify-center text-4xl font-['Lora',Georgia,serif] font-bold">
@@ -1558,11 +1564,16 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                 <div className="flex items-center gap-3.5">
                   <div className="w-16 h-20 rounded-xl overflow-hidden border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 shrink-0 shadow-2xs">
                     {avatar ? (
-                      <img
+                      <MediaImage
                         src={avatar}
                         alt="Preview"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-cover object-top"
+                        fallback={
+                          <div className="w-full h-full bg-sky-700 text-white flex items-center justify-center font-['Lora',Georgia,serif] font-bold text-xl">
+                            {name ? name.charAt(0) : 'U'}
+                          </div>
+                        }
                       />
                     ) : (
                       <div className="w-full h-full bg-sky-700 text-white flex items-center justify-center font-['Lora',Georgia,serif] font-bold text-xl">
@@ -2327,7 +2338,7 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                       className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 overflow-hidden flex flex-col"
                     >
                       <div className="relative aspect-[4/3] bg-slate-200 dark:bg-slate-800 overflow-hidden">
-                        <img
+                        <MediaImage
                           src={photo.url}
                           alt={photo.caption || `Foto ${idx + 1}`}
                           referrerPolicy="no-referrer"

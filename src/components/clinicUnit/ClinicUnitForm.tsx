@@ -19,6 +19,7 @@ import { CameraCaptureModal } from '../CameraCaptureModal';
 import { SAMPLE_CLINIC_PHOTOS } from '../../services/clinicUnitStorage';
 import { resolveCoordinatesFromCep } from '../../services/clinicMapService';
 import { uploadMediaToStorage } from '../../services/firebase';
+import { MediaImage } from '../MediaImage';
 import {
   Building2,
   FileText,
@@ -843,7 +844,7 @@ export const ClinicUnitForm: React.FC<ClinicUnitFormProps> = ({
                     key={photo.id}
                     className="group relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800 aspect-4/3 shadow-2xs"
                   >
-                    <img
+                    <MediaImage
                       src={photo.url}
                       alt={photo.label || 'Foto da unidade'}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"

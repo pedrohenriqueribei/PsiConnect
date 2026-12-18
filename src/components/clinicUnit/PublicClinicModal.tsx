@@ -3,6 +3,7 @@ import { ClinicUnit } from '../../types/clinicUnit';
 import { maskCNPJ, maskPhone, maskCEP } from '../../utils/maskUtils';
 import { storage } from '../../services/storage';
 import { ClinicMapView } from './ClinicMapView';
+import { MediaImage } from '../MediaImage';
 import {
   Building2,
   CheckCircle2,
@@ -288,7 +289,7 @@ export const PublicClinicModal: React.FC<PublicClinicModalProps> = ({
               {unit.photos.length > 0 && (
                 <div className="space-y-2">
                   <div className="rounded-2xl overflow-hidden aspect-16/9 bg-slate-900 relative group">
-                    <img
+                    <MediaImage
                       src={unit.photos[activePhotoIdx]?.url || unit.photos[0]?.url}
                       alt={unit.photos[activePhotoIdx]?.label || unit.tradeName}
                       className="w-full h-full object-cover"
@@ -353,7 +354,7 @@ export const PublicClinicModal: React.FC<PublicClinicModalProps> = ({
                               : 'border-transparent opacity-60 hover:opacity-100'
                           }`}
                         >
-                          <img src={p.url} alt={p.label} className="w-full h-full object-cover" />
+                          <MediaImage src={p.url} alt={p.label} className="w-full h-full object-cover" />
                         </button>
                       ))}
                     </div>

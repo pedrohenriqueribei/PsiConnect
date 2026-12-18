@@ -14,6 +14,7 @@ import {
 import { maskPhone } from '../utils/maskUtils';
 import { formatDateBR } from '../utils/dateUtils';
 import { BrandLogo } from './BrandLogo';
+import { MediaImage } from './MediaImage';
 import { auth, verifyPasswordResetCode, confirmPasswordReset, applyActionCode } from '../services/firebase';
 import {
   ArrowLeft,
@@ -414,7 +415,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       {redirectContext && (
         <div className="mb-5 p-4 rounded-2xl bg-sky-50 dark:bg-sky-950/50 border border-sky-200 dark:border-sky-800/80 flex items-start gap-3.5">
           {redirectContext.professionalAvatar ? (
-            <img
+            <MediaImage
               src={redirectContext.professionalAvatar}
               alt={redirectContext.professionalName || 'Profissional'}
               referrerPolicy="no-referrer"

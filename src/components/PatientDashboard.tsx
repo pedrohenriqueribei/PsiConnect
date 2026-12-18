@@ -5,6 +5,7 @@ import { User, Appointment, CareCategory, ProfessionalType, PROFESSIONAL_TYPES_C
 import { calculateMatchScore } from '../services/matchingEngine';
 import { BookingModal } from './BookingModal';
 import { ProfessionalSearchCard } from './ProfessionalSearchCard';
+import { MediaImage } from './MediaImage';
 import { PatientMatchingModal } from './PatientMatchingModal';
 import { PatientFormList } from './clinicalForms/PatientFormList';
 import { clinicalFormStorage } from '../services/clinicalFormStorage';
@@ -698,7 +699,7 @@ export const PatientDashboard: React.FC<PatientDashboardProps> = ({
                     <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                       <div className="flex items-start gap-4">
                         {apt.psychologistAvatar ? (
-                          <img
+                          <MediaImage
                             src={apt.psychologistAvatar}
                             alt={apt.psychologistName}
                             referrerPolicy="no-referrer"

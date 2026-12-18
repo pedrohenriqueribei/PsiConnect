@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ClinicUnit } from '../../types/clinicUnit';
 import { maskCNPJ } from '../../utils/maskUtils';
+import { MediaImage } from '../MediaImage';
 import {
   Building2,
   Search,
@@ -134,7 +135,7 @@ export const ClinicUnitLinkModal: React.FC<ClinicUnitLinkModalProps> = ({
                 >
                   <div className="flex items-start gap-3.5 flex-1 min-w-0">
                     {firstPhoto ? (
-                      <img
+                      <MediaImage
                         src={firstPhoto}
                         alt={unit.tradeName}
                         className="w-14 h-14 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-slate-700"

@@ -20,6 +20,8 @@ import {
   ProfessionalType,
 } from '../../types';
 import { adminService } from '../../services/adminService';
+import { extractMediaId } from '../../services/firebase';
+import { MediaImage } from '../MediaImage';
 
 interface AdminUsersDirectorySectionProps {
   adminUid: string;
@@ -488,8 +490,8 @@ export const AdminUsersDirectorySection: React.FC<AdminUsersDirectorySectionProp
           <div className="w-full max-w-2xl max-h-[90vh] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-xl flex flex-col">
             <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-3 min-w-0">
-                {isSafeHttpUrl(selectedUser.avatar) ? (
-                  <img
+                {isSafeHttpUrl(selectedUser.avatar) || extractMediaId(selectedUser.avatar) ? (
+                  <MediaImage
                     src={selectedUser.avatar}
                     alt={selectedUser.name}
                     referrerPolicy="no-referrer"

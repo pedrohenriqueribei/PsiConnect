@@ -4,6 +4,7 @@ import { storage } from '../services/storage';
 import { db } from '../services/firebase';
 import { Appointment, ChatMessage, isProfessionalRole } from '../types';
 import defaultPsychologistAvatar from '../assets/images/avatar_psico_clara_1792608795986.jpg';
+import { MediaImage } from './MediaImage';
 import {
   collection,
   doc,
@@ -450,7 +451,7 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
                         {appointment.patientName.charAt(0)}
                       </div>
                     ) : (
-                      <img
+                      <MediaImage
                         src={appointment.psychologistAvatar || defaultPsychologistAvatar}
                         alt={appointment.psychologistName}
                         referrerPolicy="no-referrer"
@@ -499,7 +500,7 @@ export const VirtualRoom: React.FC<VirtualRoomProps> = ({ appointment, onLeave }
                 <div className="text-center p-6">
                   <div className="w-24 h-24 rounded-full overflow-hidden border-2 border-slate-700 mx-auto mb-3">
                     {user?.avatar ? (
-                      <img
+                      <MediaImage
                         src={user.avatar}
                         alt={user.name}
                         referrerPolicy="no-referrer"

@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { storage } from '../services/storage';
 import { User, AvailabilitySlot, Appointment, ProfessionalType, PROFESSIONAL_TYPES_CONFIG, isProfessionalAcceptingPatients } from '../types';
 import { addLocalDaysYYYYMMDD } from '../utils/dateUtils';
+import { MediaImage } from './MediaImage';
 import {
   X,
   Calendar,
@@ -197,7 +198,7 @@ export const BookingModal: React.FC<BookingModalProps> = ({
         <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-800/90 backdrop-blur-xs z-10">
           <div className="flex items-center gap-3">
             {psychologist.avatar ? (
-              <img
+              <MediaImage
                 src={psychologist.avatar}
                 alt={psychologist.name}
                 referrerPolicy="no-referrer"

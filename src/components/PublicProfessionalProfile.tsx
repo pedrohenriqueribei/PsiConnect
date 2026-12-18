@@ -22,6 +22,7 @@ import { maskCEP } from '../utils/maskUtils';
 import { formatDateBR, addLocalDaysYYYYMMDD } from '../utils/dateUtils';
 import { ClinicMapView } from './clinicUnit/ClinicMapView';
 import { BookingModal } from './BookingModal';
+import { MediaImage } from './MediaImage';
 import {
   ArrowLeft,
   Share2,
@@ -621,7 +622,7 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
                     className="group relative block w-full aspect-[4/5] rounded-[1.35rem] p-1.5 bg-gradient-to-b from-slate-100 to-slate-50 dark:from-slate-800/90 dark:to-slate-900 border border-slate-200/90 dark:border-slate-700/80 shadow-md overflow-hidden cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-sky-600"
                   >
                     <div className="relative w-full h-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800">
-                      <img
+                      <MediaImage
                         src={professional.avatar}
                         alt={professional.name}
                         referrerPolicy="no-referrer"
@@ -799,7 +800,7 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
                     className="group relative aspect-[4/3] rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/80 text-left focus:outline-hidden focus:ring-2 focus:ring-sky-600 cursor-pointer"
                   >
                     {!isFailed ? (
-                      <img
+                      <MediaImage
                         src={photo.url}
                         alt={photo.caption || `Foto ${idx + 1} do consultório`}
                         referrerPolicy="no-referrer"
@@ -1484,7 +1485,7 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
             {/* Compact Specialist Identity Anchor */}
             <div className="flex items-center gap-3.5 pb-4 border-b border-slate-100 dark:border-slate-800">
               {professional.avatar && !failedImages['avatar'] ? (
-                <img
+                <MediaImage
                   src={professional.avatar}
                   alt={professional.name}
                   referrerPolicy="no-referrer"
@@ -1729,7 +1730,7 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
               <ChevronLeft className="w-6 h-6" />
             </button>
 
-            <img
+            <MediaImage
               src={galleryPhotos[lightboxIndex].url}
               alt={galleryPhotos[lightboxIndex].caption || 'Foto do espaço de atendimento'}
               referrerPolicy="no-referrer"
@@ -1786,7 +1787,7 @@ export const PublicProfessionalProfile: React.FC<PublicProfessionalProfileProps>
               if (e.target === e.currentTarget) setPortraitLightboxOpen(false);
             }}
           >
-            <img
+            <MediaImage
               src={professional.avatar}
               alt={professional.name}
               referrerPolicy="no-referrer"

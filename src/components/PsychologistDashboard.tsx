@@ -20,6 +20,7 @@ import { AvailabilityManager } from './AvailabilityManager';
 import { MedicalRecordModal } from './MedicalRecordModal';
 import { PatientInviteModal } from './PatientInviteModal';
 import { ProfessionalPreviewModal } from './ProfessionalPreviewModal';
+import { MediaImage } from './MediaImage';
 import { PsychologicalRecordModule } from './psychologicalRecord/PsychologicalRecordModule';
 import { PatientJourneyD3Chart } from './psychologicalRecord/PatientJourneyD3Chart';
 import { ClinicalFormsModule } from './clinicalForms/ClinicalFormsModule';
@@ -604,7 +605,7 @@ export const PsychologistDashboard: React.FC<PsychologistDashboardProps> = ({
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 md:p-8 shadow-xs flex flex-col xl:flex-row items-start xl:items-center justify-between gap-6 transition-colors duration-200 min-w-0 max-w-full overflow-hidden">
         <div className="flex items-center gap-4 min-w-0">
           {user?.avatar ? (
-            <img
+            <MediaImage
               src={user.avatar}
               alt={user.name}
               referrerPolicy="no-referrer"

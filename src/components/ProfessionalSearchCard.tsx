@@ -2,6 +2,7 @@ import React from 'react';
 import { User, ProfessionalType, isProfessionalAcceptingPatients } from '../types';
 import { storage } from '../services/storage';
 import { calculateMatchScore } from '../services/matchingEngine';
+import { MediaImage } from './MediaImage';
 import {
   BookOpen,
   Brain,
@@ -117,7 +118,7 @@ export const ProfessionalSearchCard: React.FC<ProfessionalSearchCardProps> = ({
           }`}
         >
           {professional.avatar && !avatarFailed ? (
-            <img
+            <MediaImage
               src={professional.avatar}
               alt={professional.name}
               referrerPolicy="no-referrer"

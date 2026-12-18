@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { storage } from '../services/storage';
+import { MediaImage } from './MediaImage';
 import {
   User,
   Appointment,
@@ -590,7 +591,7 @@ export const GlobalSearchBar: React.FC<GlobalSearchBarProps> = ({
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         {prof.avatar ? (
-                          <img
+                          <MediaImage
                             src={prof.avatar}
                             alt={prof.name}
                             referrerPolicy="no-referrer"

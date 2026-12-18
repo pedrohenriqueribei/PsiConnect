@@ -16,7 +16,7 @@ import {
   reload,
   User as FirebaseUser,
 } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer, setDoc } from 'firebase/firestore';
+import { getFirestore, doc, getDoc, getDocFromServer, setDoc } from 'firebase/firestore';
 import { getStorage, ref, uploadBytes, uploadString, getDownloadURL } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -104,6 +104,72 @@ testConnection();
 let firebaseStorageUnavailable = false;
 
 const MAX_FALLBACK_BASE64_LENGTH = 600_000; // ~450 KB raw image, safely below Firestore 1MB doc limit
+const mediaDataUrlCache = new Map<string, string>();
+const mediaInflightResolvers = new Map<string, Promise<string | null>>();
+
+export function extractMediaId(url?: string | null): string | null {
+  if (!url || typeof url !== 'string') return null;
+  const trimmed = url.trim();
+  const match = trimmed.match(/^(?:https?:\/\/[^/]+)?\/api\/media\/([a-zA-Z0-9_.-]+)(?:\?.*)?$/);
+  return match ? match[1] : null;
+}
+
+export function getCachedMediaUrl(url?: string | null): string | undefined {
+  if (!url) return undefined;
+  const mediaId = extractMediaId(url);
+  if (!mediaId) return url;
+  return mediaDataUrlCache.get(mediaId);
+}
+
+export async function resolveMediaUrl(url?: string | null): Promise<string | null> {
+  if (!url) return null;
+  const mediaId = extractMediaId(url);
+  if (!mediaId) return url;
+
+  const cached = mediaDataUrlCache.get(mediaId);
+  if (cached) return cached;
+
+  const inflight = mediaInflightResolvers.get(mediaId);
+  if (inflight) return inflight;
+
+  const promise = (async (): Promise<string | null> => {
+    try {
+      const snap = await getDoc(doc(db, 'media', mediaId));
+      if (snap.exists()) {
+        const docData = snap.data() as { contentType?: unknown; data?: unknown };
+        const contentType = typeof docData.contentType === 'string' ? docData.contentType : '';
+        const base64Data = typeof docData.data === 'string' ? docData.data : '';
+        if (
+          ['image/jpeg', 'image/png', 'image/webp'].includes(contentType) &&
+          base64Data.length > 0
+        ) {
+          const dataUrl = `data:${contentType};base64,${base64Data}`;
+          mediaDataUrlCache.set(mediaId, dataUrl);
+          return dataUrl;
+        }
+      }
+
+      if (typeof fetch === 'function') {
+        const resp = await fetch(`/api/media/${encodeURIComponent(mediaId)}`);
+        const ct = resp.headers.get('content-type') || '';
+        if (resp.ok && ct.startsWith('image/')) {
+          const blob = await resp.blob();
+          const dataUrl = await blobToDataUrl(blob);
+          mediaDataUrlCache.set(mediaId, dataUrl);
+          return dataUrl;
+        }
+      }
+    } catch {
+      // Ignore Firestore/network errors so components can gracefully show fallback initials
+    } finally {
+      mediaInflightResolvers.delete(mediaId);
+    }
+    return null;
+  })();
+
+  mediaInflightResolvers.set(mediaId, promise);
+  return promise;
+}
 
 async function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -254,6 +320,7 @@ export async function uploadMediaToStorage(storagePath: string, input: File | Bl
     createdAt: new Date().toISOString(),
   });
 
+  mediaDataUrlCache.set(mediaId, `data:${contentType};base64,${base64Data}`);
   return `/api/media/${mediaId}`;
 }
 
