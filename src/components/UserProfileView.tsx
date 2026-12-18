@@ -305,7 +305,30 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
     user.registrationNumber || user.crp || ''
   );
   const [ministryOrChurch, setMinistryOrChurch] = useState(user.ministryOrChurch || '');
-  const [hourlyRate, setHourlyRate] = useState<number>(user.hourlyRate ?? 160);
+  const formatHourlyRateInput = (value: number) =>
+    (Math.round(value * 100) / 100).toFixed(2).replace('.', ',');
+
+  const [hourlyRate, setHourlyRate] = useState<string>(() =>
+    formatHourlyRateInput(user.hourlyRate ?? 160)
+  );
+
+  const handleHourlyRateChange = (rawValue: string) => {
+    const sanitized = rawValue.replace(/[^\d.,]/g, '');
+    const match = sanitized.match(/^(\d*)([.,]\d{0,2})?/);
+    if (match) {
+      setHourlyRate(`${match[1] || ''}${match[2] || ''}`);
+    }
+  };
+
+  const handleHourlyRateBlur = () => {
+    const normalized = hourlyRate.trim().replace(',', '.');
+    if (!normalized) return;
+    const parsed = Number(normalized);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      const clamped = Math.min(50000, Math.round(parsed * 100) / 100);
+      setHourlyRate(formatHourlyRateInput(clamped));
+    }
+  };
   const [sessionDuration, setSessionDuration] = useState<number>(user.sessionDuration ?? 50);
   const CUSTOM_APPROACH_VALUE = '__custom__';
   const availableApproaches =
@@ -745,7 +768,17 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
       if (selectedType === 'pastor') {
         updatedData.ministryOrChurch = ministryOrChurch.trim();
       }
-      updatedData.hourlyRate = Number(hourlyRate);
+      const normalizedRate = hourlyRate.trim().replace(',', '.');
+      const parsedHourlyRate = normalizedRate ? Number(normalizedRate) : NaN;
+      if (!Number.isFinite(parsedHourlyRate) || parsedHourlyRate < 0 || parsedHourlyRate > 50000) {
+        setAvatarErrorMsg(
+          'Por favor, informe um valor decimal válido para o honorário da sessão (entre R$ 0,00 e R$ 50.000,00).'
+        );
+        setSaveLoading(false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      updatedData.hourlyRate = Math.round(parsedHourlyRate * 100) / 100;
       updatedData.sessionDuration = Number(sessionDuration);
       updatedData.bio = bio.trim();
       updatedData.approaches = updatedApproaches;
@@ -1797,12 +1830,14 @@ export const UserProfileView: React.FC<UserProfileViewProps> = ({
                     <div className="relative">
                       <DollarSign className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
                       <input
-                        type="number"
-                        min={0}
-                        max={1000}
+                        type="text"
+                        inputMode="decimal"
+                        required
                         value={hourlyRate}
-                        onChange={e => setHourlyRate(Number(e.target.value))}
-                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-bold"
+                        onChange={e => handleHourlyRateChange(e.target.value)}
+                        onBlur={handleHourlyRateBlur}
+                        placeholder="Ex: 160,00"
+                        className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-bold tabular-nums"
                       />
                     </div>
                   </div>
