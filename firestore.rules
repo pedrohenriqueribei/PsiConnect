@@ -597,7 +597,8 @@ service cloud.firestore {
         'isMinor', 'legalGuardian', 'emergencyContact', 'professional',
         'initialDemand', 'history', 'initialAssessment', 'therapeuticPlan',
         'consents', 'sessions', 'milestones', 'attachments', 'auditLogs',
-        'isEncrypted', 'encryptionAlgorithm', 'retentionUntil'
+        'isEncrypted', 'encryptionAlgorithm', 'retentionUntil',
+        'tenantId', 'customFieldValues'
       ];
       return data.keys().hasAll([
           'id', 'patientId', 'professionalId', 'createdAt', 'updatedAt',
@@ -608,7 +609,20 @@ service cloud.firestore {
         && data.status in ['active', 'paused', 'discharged', 'abandoned', 'referred']
         && data.isEncrypted is bool
         && data.encryptionAlgorithm is string && data.encryptionAlgorithm.size() <= 80
-        && isSafeOptionalString(data, 'closureReason', 1000);
+        && isSafeOptionalString(data, 'closureReason', 1000)
+        && isSafeOptionalString(data, 'tenantId', 128)
+        && isSafeOptionalMap(data, 'customFieldValues');
+    }
+
+    function isValidRecordPrivateNotesSchema(data, recordId) {
+      let allowedKeys = ['recordId', 'professionalId', 'tenantId', 'notes', 'updatedAt'];
+      return data.keys().hasAll(allowedKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.recordId == recordId
+        && data.professionalId is string && data.professionalId.size() >= 1 && data.professionalId.size() <= 128
+        && data.tenantId is string && data.tenantId.size() >= 1 && data.tenantId.size() <= 128
+        && data.notes is map
+        && data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 60;
     }
 
     match /psychologicalRecords/{recordId} {
@@ -626,6 +640,61 @@ service cloud.firestore {
         && request.resource.data.patientId == resource.data.patientId
         && request.resource.data.id == resource.data.id;
       allow delete: if false;
+
+      // Subdocumento estritamente isolado para campos marcados como 'sigiloso'
+      match /privateNotes/{noteId} {
+        allow get: if isSignedIn()
+          && isValidId(noteId)
+          && get(/databases/$(database)/documents/psychologicalRecords/$(recordId)).data.professionalId == request.auth.uid;
+        allow list: if isSignedIn()
+          && get(/databases/$(database)/documents/psychologicalRecords/$(recordId)).data.professionalId == request.auth.uid;
+        allow create, update: if isSignedIn()
+          && isValidId(noteId)
+          && isValidRecordPrivateNotesSchema(request.resource.data, recordId)
+          && request.resource.data.professionalId == request.auth.uid
+          && get(/databases/$(database)/documents/psychologicalRecords/$(recordId)).data.professionalId == request.auth.uid;
+        allow delete: if false;
+      }
+    }
+
+    // =========================================================================
+    // 10b. /recordTemplates/{professionalId} (Custom Record Config per Professional)
+    // =========================================================================
+    function isValidRecordTemplateSchema(data, profId) {
+      let allowedKeys = ['professionalId', 'tenantId', 'updatedAt', 'sections', 'fields'];
+      return data.keys().hasAll(allowedKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && data.professionalId == profId
+        && data.tenantId is string && data.tenantId.size() >= 1 && data.tenantId.size() <= 128
+        && data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 60
+        && data.sections is list && data.sections.size() >= 1 && data.sections.size() <= 25
+        && data.sections[0] is map
+        && data.fields is list && data.fields.size() >= 1 && data.fields.size() <= 80
+        && data.fields[0] is map;
+    }
+
+    match /recordTemplates/{professionalId} {
+      allow get: if isSignedIn()
+        && isValidId(professionalId)
+        && request.auth.uid == professionalId;
+      allow list: if isSignedIn()
+        && resource.data.professionalId == request.auth.uid;
+      allow create: if isSignedIn()
+        && isValidId(professionalId)
+        && isValidRecordTemplateSchema(request.resource.data, professionalId)
+        && request.auth.uid == professionalId
+        && request.resource.data.professionalId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(professionalId)
+        && isValidRecordTemplateSchema(request.resource.data, professionalId)
+        && request.auth.uid == professionalId
+        && resource.data.professionalId == request.auth.uid
+        && request.resource.data.professionalId == resource.data.professionalId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tenantId', 'updatedAt', 'sections', 'fields']);
+      allow delete: if isSignedIn()
+        && isValidId(professionalId)
+        && request.auth.uid == professionalId
+        && resource.data.professionalId == request.auth.uid;
     }
 
     // =========================================================================

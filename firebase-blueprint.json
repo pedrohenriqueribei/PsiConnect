@@ -281,9 +281,37 @@
         "auditLogs": { "type": "array" },
         "isEncrypted": { "type": "boolean" },
         "encryptionAlgorithm": { "type": "string", "maxLength": 80 },
-        "retentionUntil": { "type": "string" }
+        "retentionUntil": { "type": "string" },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "customFieldValues": { "type": "object", "description": "Shareable custom field values (privacy === compartilhavel)" }
       },
       "required": ["id", "patientId", "professionalId", "status", "createdAt", "updatedAt", "isEncrypted", "encryptionAlgorithm", "retentionUntil"]
+    },
+    "RecordPrivateNotes": {
+      "title": "RecordPrivateNotes",
+      "description": "Strictly isolated author-only private notes and sigiloso custom fields for a psychological record",
+      "type": "object",
+      "properties": {
+        "recordId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "professionalId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "notes": { "type": "object" },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["recordId", "professionalId", "tenantId", "notes", "updatedAt"]
+    },
+    "ProfessionalRecordTemplate": {
+      "title": "ProfessionalRecordTemplate",
+      "description": "Per-professional and tenant-isolated custom medical record structure and field privacy template",
+      "type": "object",
+      "properties": {
+        "professionalId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "maxLength": 60 },
+        "sections": { "type": "array" },
+        "fields": { "type": "array" }
+      },
+      "required": ["professionalId", "tenantId", "updatedAt", "sections", "fields"]
     },
     "ClinicalForm": {
       "title": "ClinicalForm",
@@ -611,6 +639,14 @@
     "/psychologicalRecords/{recordId}": {
       "schema": "PsychologicalRecord",
       "description": "Encrypted electronic psychological medical records and evolution timelines"
+    },
+    "/psychologicalRecords/{recordId}/privateNotes/{noteId}": {
+      "schema": "RecordPrivateNotes",
+      "description": "Restricted author-only private notes and sigiloso fields isolated from shareable record data"
+    },
+    "/recordTemplates/{professionalId}": {
+      "schema": "ProfessionalRecordTemplate",
+      "description": "Per-professional custom clinical record templates with field-level privacy flags"
     },
     "/clinicalForms/{formId}": {
       "schema": "ClinicalForm",

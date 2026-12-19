@@ -13,6 +13,7 @@ import { SessionModalForm } from './SessionModalForm';
 import { ReportPdfExporter } from './ReportPdfExporter';
 import { EncryptionInspectorModal } from './EncryptionInspectorModal';
 import { psychologicalRecordStorage } from '../../services/psychologicalRecordStorage';
+import { recordTemplateStorage } from '../../services/recordTemplateStorage';
 import { recordSecurity } from '../../services/recordSecurity';
 import { maskPhone, maskCPF, maskCEP, formatDateBR } from '../../utils/maskUtils';
 import {
@@ -88,7 +89,15 @@ export const RecordDetailView: React.FC<RecordDetailViewProps> = ({
     setExpandedVersions(prev => ({ ...prev, [sessionId]: !prev[sessionId] }));
   };
 
-  // Log view on entry if not already logged recently
+  const [privateNotes, setPrivateNotes] = useState<Record<string, string | number | boolean>>(
+    () => record.privateNotes || recordTemplateStorage.getCachedPrivateNotes(record.id)
+  );
+  const activeTemplate = recordTemplateStorage.getTemplate(
+    currentProfessional.id,
+    currentProfessional.id
+  );
+
+  // Log view on entry and load restricted author-only privateNotes subdocument
   React.useEffect(() => {
     psychologicalRecordStorage.logAuditAction(
       record.id,
@@ -96,6 +105,15 @@ export const RecordDetailView: React.FC<RecordDetailViewProps> = ({
       currentProfessional,
       `Acesso e visualização do prontuário clínico pelo profissional responsável.`
     );
+    let cancelled = false;
+    recordTemplateStorage.loadPrivateNotes(record.id).then(notes => {
+      if (!cancelled && notes) {
+        setPrivateNotes(notes);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [record.id]);
 
   const handleSaveSession = (
@@ -850,6 +868,80 @@ export const RecordDetailView: React.FC<RecordDetailViewProps> = ({
               </span>
             </div>
           </div>
+
+          {/* Campos Personalizados & Anotações Sigilosas do Profissional */}
+          {(() => {
+            const customFields = activeTemplate.fields.filter(
+              f => !f.isSystemField && !f.isNativeOptional
+            );
+            const populatedShareable = customFields.filter(
+              f =>
+                f.privacy === 'compartilhavel' &&
+                record.customFieldValues &&
+                record.customFieldValues[f.id] !== undefined &&
+                record.customFieldValues[f.id] !== ''
+            );
+            const populatedPrivate = customFields.filter(
+              f =>
+                f.privacy === 'sigiloso' &&
+                privateNotes &&
+                privateNotes[f.id] !== undefined &&
+                privateNotes[f.id] !== ''
+            );
+            if (populatedShareable.length === 0 && populatedPrivate.length === 0) {
+              return null;
+            }
+            const formatVal = (v: string | number | boolean) =>
+              typeof v === 'boolean' ? (v ? 'Sim' : 'Não') : String(v);
+
+            return (
+              <div className="space-y-4">
+                {populatedShareable.length > 0 && (
+                  <div className="space-y-3">
+                    <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider border-b border-slate-200 pb-2">
+                      Campos Personalizados (Compartilháveis)
+                    </h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-slate-800">
+                      {populatedShareable.map(field => (
+                        <div key={field.id} className={field.type === 'textarea' ? 'sm:col-span-2' : ''}>
+                          <span className="text-slate-400 block text-[11px]">{field.label}</span>
+                          <p className="font-medium text-slate-900 mt-0.5 whitespace-pre-wrap">
+                            {formatVal(record.customFieldValues![field.id])}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {populatedPrivate.length > 0 && (
+                  <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-300 space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <h3 className="text-sm font-bold text-amber-950 uppercase tracking-wider flex items-center gap-2">
+                        <Lock className="w-4 h-4 text-amber-700" />
+                        Anotações Sigilosas (Exclusivo do Profissional)
+                      </h3>
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-200/80 text-amber-950">
+                        Omitido em PDF e compartilhamentos
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-slate-900">
+                      {populatedPrivate.map(field => (
+                        <div key={field.id} className={field.type === 'textarea' ? 'sm:col-span-2' : ''}>
+                          <span className="text-amber-800 block text-[11px] font-semibold">
+                            {field.label}
+                          </span>
+                          <p className="font-medium text-slate-900 mt-0.5 whitespace-pre-wrap">
+                            {formatVal(privateNotes[field.id])}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 

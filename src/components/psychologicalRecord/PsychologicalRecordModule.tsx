@@ -6,11 +6,14 @@ import {
   RECORD_STATUS_LABELS,
   EVOLUTION_SCALE_MAP,
   ResponsibleProfessional,
+  ProfessionalRecordTemplate,
 } from '../../types/psychologicalRecord';
 import { psychologicalRecordStorage } from '../../services/psychologicalRecordStorage';
+import { recordTemplateStorage } from '../../services/recordTemplateStorage';
 import { recordSecurity } from '../../services/recordSecurity';
 import { RecordDetailView } from './RecordDetailView';
 import { NewRecordModal } from './NewRecordModal';
+import { RecordConfigDrawer } from './RecordConfigDrawer';
 import { SessionModalForm } from './SessionModalForm';
 import { maskPhone, maskCPF, formatDateBR } from '../../utils/maskUtils';
 import {
@@ -30,6 +33,7 @@ import {
   ChevronRight,
   HeartHandshake,
   Sparkles,
+  SlidersHorizontal,
 } from 'lucide-react';
 
 interface PsychologicalRecordModuleProps {
@@ -84,7 +88,19 @@ export const PsychologicalRecordModule: React.FC<PsychologicalRecordModuleProps>
 
   // Modals
   const [newRecordModalOpen, setNewRecordModalOpen] = useState(false);
+  const [configDrawerOpen, setConfigDrawerOpen] = useState(false);
   const [quickSessionTargetRecord, setQuickSessionTargetRecord] = useState<PsychologicalRecord | null>(null);
+  const [recordTemplate, setRecordTemplate] = useState<ProfessionalRecordTemplate>(() =>
+    recordTemplateStorage.getTemplate(currentProfessional.id, currentProfessional.id)
+  );
+
+  React.useEffect(() => {
+    if (!currentProfessional.id) return;
+    const unsubscribe = recordTemplateStorage.subscribe(currentProfessional.id, tpl => {
+      if (tpl) setRecordTemplate(tpl);
+    });
+    return () => unsubscribe();
+  }, [currentProfessional.id]);
 
   const refreshRecords = () => {
     setRecords(psychologicalRecordStorage.getRecordsByProfessional(currentProfessional.id));
@@ -192,13 +208,25 @@ export const PsychologicalRecordModule: React.FC<PsychologicalRecordModuleProps>
           </div>
         </div>
 
-        <button
-          onClick={() => setNewRecordModalOpen(true)}
-          className="flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 rounded-xl shadow-xs transition-colors whitespace-nowrap self-start md:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Cadastrar Novo Prontuário</span>
-        </button>
+        <div className="flex items-center gap-2.5 flex-wrap self-start md:self-auto">
+          <button
+            type="button"
+            onClick={() => setConfigDrawerOpen(true)}
+            className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl shadow-xs transition-colors whitespace-nowrap"
+          >
+            <SlidersHorizontal className="w-4 h-4 text-slate-600 dark:text-slate-300" />
+            <span>Configurar Prontuário</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setNewRecordModalOpen(true)}
+            className="flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 dark:bg-sky-600 dark:hover:bg-sky-500 rounded-xl shadow-xs transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Cadastrar Novo Prontuário</span>
+          </button>
+        </div>
       </div>
 
       {/* KPI Stats Strip */}
@@ -490,6 +518,16 @@ export const PsychologicalRecordModule: React.FC<PsychologicalRecordModuleProps>
         onClose={() => setNewRecordModalOpen(false)}
         onSave={handleCreateRecord}
         currentProfessional={currentProfessional}
+        template={recordTemplate}
+      />
+
+      {/* DRAWER: CONFIGURAR PRONTUÁRIO */}
+      <RecordConfigDrawer
+        isOpen={configDrawerOpen}
+        onClose={() => setConfigDrawerOpen(false)}
+        professionalId={currentProfessional.id}
+        tenantId={currentProfessional.id}
+        onTemplateSaved={tpl => setRecordTemplate(tpl)}
       />
 
       {/* MODAL: NOVA SESSÃO RÁPIDA A PARTIR DA LISTA */}

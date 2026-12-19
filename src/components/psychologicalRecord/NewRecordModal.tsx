@@ -3,8 +3,11 @@ import {
   PsychologicalRecord,
   RecordStatus,
   ResponsibleProfessional,
+  MedicalRecordFieldConfig,
+  ProfessionalRecordTemplate,
 } from '../../types/psychologicalRecord';
 import { recordSecurity } from '../../services/recordSecurity';
+import { recordTemplateStorage } from '../../services/recordTemplateStorage';
 import { storage } from '../../services/storage';
 import { User } from '../../types';
 import { maskPhone, maskCPF } from '../../utils/maskUtils';
@@ -18,6 +21,7 @@ import {
   FileText,
   CheckCircle2,
   Users,
+  Lock,
 } from 'lucide-react';
 
 interface NewRecordModalProps {
@@ -25,6 +29,7 @@ interface NewRecordModalProps {
   onClose: () => void;
   onSave: (recordData: Omit<PsychologicalRecord, 'id' | 'createdAt' | 'updatedAt' | 'auditLogs' | 'retentionUntil'>) => void;
   currentProfessional: ResponsibleProfessional;
+  template?: ProfessionalRecordTemplate;
 }
 
 export const NewRecordModal: React.FC<NewRecordModalProps> = ({
@@ -32,7 +37,11 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
   onClose,
   onSave,
   currentProfessional,
+  template: templateProp,
 }) => {
+  const activeTemplate =
+    templateProp || recordTemplateStorage.getTemplate(currentProfessional.id, currentProfessional.id);
+  const [customValues, setCustomValues] = useState<Record<string, string | number | boolean>>({});
   const [selectedExistingPatientId, setSelectedExistingPatientId] = useState<string>('manual');
   const allPatients = storage.getAllPatients();
 
@@ -152,6 +161,28 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
       return;
     }
 
+    // Validate required custom fields
+    const customFields = activeTemplate.fields.filter(f => !f.isSystemField && !f.isNativeOptional);
+    for (const field of customFields) {
+      if (field.required) {
+        const val = customValues[field.id];
+        if (field.type === 'checkbox') {
+          if (!val) {
+            setErrorMessage(`O campo obrigatório "${field.label}" precisa ser marcado.`);
+            return;
+          }
+        } else if (val === undefined || String(val).trim() === '') {
+          setErrorMessage(`O campo obrigatório "${field.label}" precisa ser preenchido.`);
+          return;
+        }
+      }
+    }
+
+    const { shareableValues, privateNotesValues } = recordTemplateStorage.splitCustomValuesByPrivacy(
+      activeTemplate,
+      customValues
+    );
+
     const patientId = selectedExistingPatientId !== 'manual' ? selectedExistingPatientId : 'pat_' + Date.now().toString(36);
 
     const goalsArray = goalsText.split('\n').map(s => s.trim()).filter(Boolean);
@@ -160,6 +191,7 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
     onSave({
       patientId,
       professionalId: currentProfessional.id,
+      tenantId: activeTemplate.tenantId || currentProfessional.id,
       status,
       isMinor,
       identification: {
@@ -232,10 +264,140 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
       attachments: [],
       isEncrypted: true,
       encryptionAlgorithm: 'AES-256-GCM',
+      customFieldValues: Object.keys(shareableValues).length > 0 ? shareableValues : undefined,
+      privateNotes: Object.keys(privateNotesValues).length > 0 ? privateNotesValues : undefined,
     });
 
+    setCustomValues({});
     onClose();
   };
+
+  const isFieldPrivate = (fieldId: string): boolean => {
+    const f = activeTemplate.fields.find(item => item.id === fieldId);
+    return f?.privacy === 'sigiloso';
+  };
+
+  const renderPrivateLockBadge = () => (
+    <span
+      className="ml-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-300 align-middle"
+      title="Este campo não será incluído em exportações em PDF ou compartilhamentos com o paciente."
+    >
+      <Lock className="w-2.5 h-2.5" />
+      Exclusivo do Profissional
+    </span>
+  );
+
+  const renderCustomFieldInput = (field: MedicalRecordFieldConfig) => {
+    const val = customValues[field.id];
+    const isPrivate = field.privacy === 'sigiloso';
+    const isWide = field.type === 'textarea';
+
+    return (
+      <div key={field.id} className={isWide ? 'sm:col-span-2' : ''}>
+        {field.type === 'checkbox' ? (
+          <label className="flex items-center gap-2 cursor-pointer font-medium text-slate-800 pt-2">
+            <input
+              type="checkbox"
+              required={field.required}
+              checked={Boolean(val)}
+              onChange={e =>
+                setCustomValues(prev => ({ ...prev, [field.id]: e.target.checked }))
+              }
+              className="rounded text-sky-700 focus:ring-sky-600"
+            />
+            <span>
+              {field.label}
+              {field.required && ' *'}
+            </span>
+            {isPrivate && renderPrivateLockBadge()}
+          </label>
+        ) : (
+          <>
+            <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+              <span>
+                {field.label}
+                {field.required && ' *'}
+              </span>
+              {isPrivate && renderPrivateLockBadge()}
+            </label>
+            {field.type === 'textarea' ? (
+              <textarea
+                rows={2}
+                required={field.required}
+                value={typeof val === 'string' ? val : ''}
+                onChange={e =>
+                  setCustomValues(prev => ({ ...prev, [field.id]: e.target.value }))
+                }
+                placeholder={field.placeholder || ''}
+                className={`w-full p-2 border rounded-lg focus:ring-2 ${
+                  isPrivate
+                    ? 'bg-amber-50/40 border-amber-300 focus:ring-amber-500'
+                    : 'bg-white border-slate-300 focus:ring-sky-600'
+                }`}
+              />
+            ) : field.type === 'select' ? (
+              <select
+                required={field.required}
+                value={typeof val === 'string' ? val : ''}
+                onChange={e =>
+                  setCustomValues(prev => ({ ...prev, [field.id]: e.target.value }))
+                }
+                className={`w-full px-3 py-1.5 border rounded-lg focus:ring-2 ${
+                  isPrivate
+                    ? 'bg-amber-50/40 border-amber-300 focus:ring-amber-500'
+                    : 'bg-white border-slate-300 focus:ring-sky-600'
+                }`}
+              >
+                <option value="">{field.placeholder || 'Selecione uma opção...'}</option>
+                {(field.options || []).map(opt => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
+                required={field.required}
+                value={val !== undefined && typeof val !== 'boolean' ? String(val) : ''}
+                onChange={e =>
+                  setCustomValues(prev => ({
+                    ...prev,
+                    [field.id]:
+                      field.type === 'number' && e.target.value !== ''
+                        ? Number(e.target.value)
+                        : e.target.value,
+                  }))
+                }
+                placeholder={field.placeholder || ''}
+                className={`w-full px-3 py-1.5 border rounded-lg focus:ring-2 ${
+                  isPrivate
+                    ? 'bg-amber-50/40 border-amber-300 focus:ring-amber-500'
+                    : 'bg-white border-slate-300 focus:ring-sky-600'
+                }`}
+              />
+            )}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const renderSectionCustomFields = (sectionId: string) => {
+    const customInSec = activeTemplate.fields
+      .filter(f => !f.isSystemField && !f.isNativeOptional && f.sectionId === sectionId)
+      .sort((a, b) => a.order - b.order);
+    if (customInSec.length === 0) return null;
+    return (
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-dashed border-slate-200">
+        {customInSec.map(renderCustomFieldInput)}
+      </div>
+    );
+  };
+
+  const customSections = activeTemplate.sections
+    .filter(s => !s.isSystemSection)
+    .sort((a, b) => a.order - b.order);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/65 backdrop-blur-xs overflow-y-auto">
@@ -460,6 +622,7 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
                 </div>
               </div>
             </div>
+            {renderSectionCustomFields('identificacao')}
           </div>
 
           {/* Section 2: Responsável Legal (Obrigatório se Menor) */}
@@ -535,6 +698,7 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
                 />
               </div>
             </div>
+            {renderSectionCustomFields('responsavel_legal')}
           </div>
 
           {/* Section 3: Contato de Emergência */}
@@ -577,6 +741,7 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
                 />
               </div>
             </div>
+            {renderSectionCustomFields('contato_emergencia')}
           </div>
 
           {/* Section 4: Profissional Responsável (Automático) */}
@@ -635,6 +800,7 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
                 />
               </div>
             </div>
+            {renderSectionCustomFields('demanda')}
           </div>
 
           {/* Section 6: Histórico */}
@@ -646,7 +812,10 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Histórico Familiar</label>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Histórico Familiar
+                  {isFieldPrivate('familyHistory') && renderPrivateLockBadge()}
+                </label>
                 <textarea
                   rows={2}
                   value={familyHistory}
@@ -656,7 +825,10 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Histórico Social</label>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Histórico Social
+                  {isFieldPrivate('socialHistory') && renderPrivateLockBadge()}
+                </label>
                 <textarea
                   rows={2}
                   value={socialHistory}
@@ -666,7 +838,10 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Saúde Mental Anterior</label>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Saúde Mental Anterior
+                  {isFieldPrivate('previousMentalHealth') && renderPrivateLockBadge()}
+                </label>
                 <input
                   type="text"
                   value={previousMentalHealth}
@@ -676,7 +851,10 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Uso de Medicações</label>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Uso de Medicações
+                  {isFieldPrivate('medications') && renderPrivateLockBadge()}
+                </label>
                 <input
                   type="text"
                   value={medications}
@@ -686,6 +864,7 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
                 />
               </div>
             </div>
+            {renderSectionCustomFields('historico')}
           </div>
 
           {/* Section 7: Avaliação Inicial & 8: Plano */}
@@ -699,6 +878,7 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                   Hipótese Diagnóstica / Impressão Clínica
+                  {isFieldPrivate('diagnosticHypothesis') && renderPrivateLockBadge()}
                 </label>
                 <input
                   type="text"
@@ -709,7 +889,10 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">Abordagem Teórica</label>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Abordagem Teórica
+                  {isFieldPrivate('theoreticalApproach') && renderPrivateLockBadge()}
+                </label>
                 <input
                   type="text"
                   value={theoreticalApproach}
@@ -722,6 +905,7 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                   Objetivos do Plano Terapêutico (um por linha)
+                  {isFieldPrivate('goalsText') && renderPrivateLockBadge()}
                 </label>
                 <textarea
                   rows={2}
@@ -731,7 +915,52 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
                 />
               </div>
             </div>
+            {renderSectionCustomFields('avaliacao')}
           </div>
+
+          {/* Custom Sections created by Professional */}
+          {customSections.map(sec => {
+            const fieldsInSec = activeTemplate.fields
+              .filter(f => !f.isSystemField && !f.isNativeOptional && f.sectionId === sec.id)
+              .sort((a, b) => a.order - b.order);
+            if (fieldsInSec.length === 0) return null;
+
+            return (
+              <div
+                key={sec.id}
+                className={`p-4 rounded-xl border space-y-3 ${
+                  sec.isPrivateByDefault
+                    ? 'bg-amber-50/40 border-amber-200'
+                    : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                    <span
+                      className={`w-5 h-5 rounded-full text-white flex items-center justify-center text-[11px] ${
+                        sec.isPrivateByDefault ? 'bg-amber-600' : 'bg-sky-700'
+                      }`}
+                    >
+                      {sec.badgeLabel}
+                    </span>
+                    <span>{sec.title}</span>
+                  </h4>
+                  {sec.isPrivateByDefault && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                      <Lock className="w-3 h-3" />
+                      Exclusivo do Profissional
+                    </span>
+                  )}
+                </div>
+                {sec.description && (
+                  <p className="text-[11px] text-slate-500">{sec.description}</p>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {fieldsInSec.map(renderCustomFieldInput)}
+                </div>
+              </div>
+            );
+          })}
 
           {/* Section 9: Consentimentos & LGPD */}
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
@@ -761,6 +990,7 @@ export const NewRecordModal: React.FC<NewRecordModalProps> = ({
                 <span>Autorização LGPD expressa para tratamento e guarda segura de dados de saúde mental.</span>
               </label>
             </div>
+            {renderSectionCustomFields('consentimentos')}
           </div>
 
           {/* Action Buttons */}

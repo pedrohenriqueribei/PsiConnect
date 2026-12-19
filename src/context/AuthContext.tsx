@@ -11,6 +11,7 @@ import { storage } from '../services/storage';
 import { adminService } from '../services/adminService';
 import { clinicalFormStorage } from '../services/clinicalFormStorage';
 import { psychologicalRecordStorage } from '../services/psychologicalRecordStorage';
+import { recordTemplateStorage } from '../services/recordTemplateStorage';
 import { moodTrackerStorage } from '../services/moodTrackerStorage';
 import { professionalPatientStorage } from '../services/professionalPatientStorage';
 import {
@@ -178,6 +179,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       moodTrackerStorage.stopAuthSync();
       clinicalFormStorage.stopAuthSync();
       psychologicalRecordStorage.stopAuthSync();
+      recordTemplateStorage.stopAuthSync();
       professionalPatientStorage.stopAuthSync();
       storage.startAuthSync(resolvedUser.id, 'admin', true);
       return;
@@ -186,6 +188,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     storage.startAuthSync(resolvedUser.id, resolvedUser.role, false);
     clinicalFormStorage.startAuthSync(resolvedUser.id, resolvedUser.role, false);
     psychologicalRecordStorage.startAuthSync(resolvedUser.id, resolvedUser.role, false);
+    recordTemplateStorage.startAuthSync(resolvedUser.id, resolvedUser.role, false);
     professionalPatientStorage.startAuthSync(resolvedUser.id, resolvedUser.role, false);
     if (!isProfessionalRole(resolvedUser.role)) {
       moodTrackerStorage.startAuthSync(resolvedUser.id);
@@ -198,6 +201,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     storage.stopAuthSync();
     clinicalFormStorage.stopAuthSync();
     psychologicalRecordStorage.stopAuthSync();
+    recordTemplateStorage.stopAuthSync();
     professionalPatientStorage.stopAuthSync();
     moodTrackerStorage.stopAuthSync();
   };

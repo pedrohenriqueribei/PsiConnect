@@ -9,6 +9,7 @@ import {
 } from '../types/psychologicalRecord';
 import { UserRole, isProfessionalRole } from '../types';
 import { recordSecurity } from './recordSecurity';
+import { recordTemplateStorage } from './recordTemplateStorage';
 import { getLocalDateYYYYMMDD } from '../utils/dateUtils';
 import { db, OperationType, handleFirestoreError, stripUndefinedDeep } from './firebase';
 import { doc, setDoc, collection, onSnapshot, query, where, Unsubscribe } from 'firebase/firestore';
@@ -100,8 +101,18 @@ class PsychologicalRecordStorageService {
 
   async syncRecordToFirestore(record: PsychologicalRecord): Promise<void> {
     const path = `psychologicalRecords/${record.id}`;
+    // Strictly isolate privateNotes from the main shareable document payload
+    const { privateNotes, ...parentDoc } = record;
     try {
-      await setDoc(doc(db, 'psychologicalRecords', record.id), stripUndefinedDeep(record));
+      await setDoc(doc(db, 'psychologicalRecords', record.id), stripUndefinedDeep(parentDoc));
+      if (privateNotes && Object.keys(privateNotes).length > 0) {
+        await recordTemplateStorage.savePrivateNotes(
+          record.id,
+          record.professionalId,
+          record.tenantId || record.professionalId,
+          privateNotes
+        );
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.WRITE, path);
     }
@@ -154,6 +165,7 @@ class PsychologicalRecordStorageService {
     const newRecord: PsychologicalRecord = {
       ...recordData,
       id: `pront_${recordData.patientId}_${recordData.professionalId}_${Date.now().toString(36)}`,
+      tenantId: recordData.tenantId || recordData.professionalId,
       createdAt: now,
       updatedAt: now,
       isMinor,

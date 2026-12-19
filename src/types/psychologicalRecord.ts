@@ -266,4 +266,174 @@ export interface PsychologicalRecord {
   isEncrypted: boolean;
   encryptionAlgorithm: string;
   retentionUntil: string; // 5 anos mínimo conforme Resolução CFP 01/2009 art. 4º
+
+  // Isolamento por tenant e valores dinâmicos configuráveis
+  tenantId?: string;
+  customFieldValues?: Record<string, string | number | boolean>; // Apenas campos 'compartilhavel'
+  privateNotes?: Record<string, string | number | boolean>; // Em memória / persistido no subdoc privateNotes/author (estritamente sigiloso)
 }
+
+// =========================================================================
+// Configuração Dinâmica do Prontuário & Controle de Sigilo por Campo
+// =========================================================================
+
+export type FieldPrivacy = 'compartilhavel' | 'sigiloso';
+export type FieldType = 'text' | 'textarea' | 'number' | 'date' | 'select' | 'checkbox';
+
+export interface MedicalRecordFieldConfig {
+  id: string;
+  label: string;
+  sectionId: string; // ex: 'identificacao', 'responsavel_legal', 'contato_emergencia', 'demanda', 'historico', 'avaliacao', 'consentimentos', 'anotacoes_pessoais'
+  type: FieldType;
+  placeholder?: string;
+  options?: string[]; // usado quando type === 'select'
+  required: boolean;
+  isSystemField: boolean; // true = campo nativo normativo obrigatório (impede exclusão)
+  isNativeOptional?: boolean; // true = campo nativo opcional (pode ter privacidade ajustada, não pode quebrar o schema)
+  privacy: FieldPrivacy; // define se entra no PDF/compartilhamento ou se é exclusivo do profissional
+  order: number;
+}
+
+export interface MedicalRecordSectionConfig {
+  id: string;
+  badgeLabel: string; // ex: '1', '2', '3', '5', '6', '7 & 8', '9 & 10', '+'
+  title: string;
+  description?: string;
+  isSystemSection: boolean;
+  isPrivateByDefault?: boolean;
+  order: number;
+}
+
+export interface ProfessionalRecordTemplate {
+  professionalId: string;
+  tenantId: string;
+  updatedAt: string;
+  sections: MedicalRecordSectionConfig[];
+  fields: MedicalRecordFieldConfig[];
+}
+
+export interface RecordPrivateNotesDoc {
+  recordId: string;
+  professionalId: string;
+  tenantId: string;
+  notes: Record<string, string | number | boolean>;
+  updatedAt: string;
+}
+
+export const TEMPLATE_LIMITS = {
+  MAX_SECTIONS: 25,
+  MAX_FIELDS: 80,
+  MAX_LABEL_LEN: 120,
+  MAX_PLACEHOLDER_LEN: 200,
+  MAX_OPTION_LEN: 100,
+  MAX_OPTIONS_COUNT: 30,
+  MAX_SECTION_TITLE_LEN: 120,
+  MAX_SECTION_DESC_LEN: 300,
+  MAX_CUSTOM_VALUE_LEN: 4000,
+} as const;
+
+export const DEFAULT_RECORD_SECTIONS: MedicalRecordSectionConfig[] = [
+  {
+    id: 'identificacao',
+    badgeLabel: '1',
+    title: '1. Identificação',
+    description: 'Dados cadastrais e de contato obrigatórios do paciente.',
+    isSystemSection: true,
+    order: 0,
+  },
+  {
+    id: 'responsavel_legal',
+    badgeLabel: '2',
+    title: '2. Responsável Legal',
+    description: 'Obrigatório por lei para pacientes menores de 18 anos.',
+    isSystemSection: true,
+    order: 1,
+  },
+  {
+    id: 'contato_emergencia',
+    badgeLabel: '3',
+    title: '3. Contato de Emergência',
+    description: 'Pessoa de confiança para acionamento em situações críticas.',
+    isSystemSection: true,
+    order: 2,
+  },
+  {
+    id: 'demanda',
+    badgeLabel: '5',
+    title: '5. Demanda Inicial',
+    description: 'Queixa principal, motivo da busca e encaminhamento.',
+    isSystemSection: true,
+    order: 3,
+  },
+  {
+    id: 'historico',
+    badgeLabel: '6',
+    title: '6. Histórico Clínico e Social',
+    description: 'Antecedentes familiares, rede de apoio, saúde mental e medicações.',
+    isSystemSection: true,
+    order: 4,
+  },
+  {
+    id: 'avaliacao',
+    badgeLabel: '7 & 8',
+    title: '7 & 8. Avaliação Inicial & Plano Terapêutico',
+    description: 'Hipótese diagnóstica, abordagem teórica e objetivos pactuados.',
+    isSystemSection: true,
+    order: 5,
+  },
+  {
+    id: 'consentimentos',
+    badgeLabel: '9 & 10',
+    title: '9 & 10. Consentimentos & LGPD',
+    description: 'Termo de Consentimento Livre e Esclarecido (TCLE) e autorização LGPD.',
+    isSystemSection: true,
+    order: 6,
+  },
+];
+
+export const DEFAULT_RECORD_FIELDS: MedicalRecordFieldConfig[] = [
+  // 1. Identificação
+  { id: 'fullName', label: 'Nome Completo', sectionId: 'identificacao', type: 'text', placeholder: 'Nome civil completo do paciente', required: true, isSystemField: true, privacy: 'compartilhavel', order: 0 },
+  { id: 'socialName', label: 'Nome Social', sectionId: 'identificacao', type: 'text', placeholder: 'Se houver', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 1 },
+  { id: 'birthDate', label: 'Data de Nascimento', sectionId: 'identificacao', type: 'date', required: true, isSystemField: true, privacy: 'compartilhavel', order: 2 },
+  { id: 'gender', label: 'Sexo / Gênero', sectionId: 'identificacao', type: 'select', options: ['Feminino', 'Masculino', 'Não-binário', 'Outro'], required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 3 },
+  { id: 'cpf', label: 'CPF', sectionId: 'identificacao', type: 'text', placeholder: '000.000.000-00', required: true, isSystemField: true, privacy: 'compartilhavel', order: 4 },
+  { id: 'phone', label: 'Telefone', sectionId: 'identificacao', type: 'text', placeholder: '(11) 90000-0000', required: true, isSystemField: true, privacy: 'compartilhavel', order: 5 },
+  { id: 'email', label: 'E-mail', sectionId: 'identificacao', type: 'text', placeholder: 'paciente@exemplo.com', required: true, isSystemField: true, privacy: 'compartilhavel', order: 6 },
+  { id: 'maritalStatus', label: 'Estado Civil', sectionId: 'identificacao', type: 'select', options: ['Solteiro(a)', 'Casado(a)', 'União Estável', 'Divorciado(a)', 'Viúvo(a)'], required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 7 },
+  { id: 'profession', label: 'Profissão / Ocupação', sectionId: 'identificacao', type: 'text', placeholder: 'Ex: Engenheiro, Estudante...', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 8 },
+  { id: 'education', label: 'Escolaridade', sectionId: 'identificacao', type: 'select', options: ['Ensino Fundamental', 'Ensino Médio Incompleto', 'Ensino Médio Completo', 'Superior Incompleto', 'Superior Completo', 'Pós-graduação Completa'], required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 9 },
+  { id: 'cityState', label: 'Cidade / UF', sectionId: 'identificacao', type: 'text', placeholder: 'Ex: São Paulo / SP', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 10 },
+
+  // 2. Responsável Legal
+  { id: 'guardianName', label: 'Nome do Responsável', sectionId: 'responsavel_legal', type: 'text', placeholder: 'Nome completo do pai, mãe ou tutor', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 0 },
+  { id: 'guardianRelationship', label: 'Parentesco', sectionId: 'responsavel_legal', type: 'text', placeholder: 'Ex: Mãe, Pai, Tutor Legal', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 1 },
+  { id: 'guardianCpf', label: 'CPF do Responsável', sectionId: 'responsavel_legal', type: 'text', placeholder: '000.000.000-00', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 2 },
+  { id: 'guardianContact', label: 'Contato do Responsável', sectionId: 'responsavel_legal', type: 'text', placeholder: 'Telefone e e-mail do responsável', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 3 },
+
+  // 3. Contato de Emergência
+  { id: 'emergencyName', label: 'Nome do Contato', sectionId: 'contato_emergencia', type: 'text', placeholder: 'Nome do contato de confiança', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 0 },
+  { id: 'emergencyRelationship', label: 'Vínculo / Parentesco', sectionId: 'contato_emergencia', type: 'text', placeholder: 'Ex: Cônjuge, Irmão, Amigo...', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 1 },
+  { id: 'emergencyPhonePrimary', label: 'Telefone de Emergência', sectionId: 'contato_emergencia', type: 'text', placeholder: '(11) 90000-0000', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 2 },
+
+  // 5. Demanda Inicial
+  { id: 'chiefComplaint', label: 'Queixa Principal', sectionId: 'demanda', type: 'textarea', placeholder: 'Descreva a queixa que motivou a procura do atendimento...', required: true, isSystemField: true, privacy: 'compartilhavel', order: 0 },
+  { id: 'reasonForCare', label: 'Motivo da Busca', sectionId: 'demanda', type: 'text', placeholder: 'Ex: Sofrimento psíquico, recomendação médica...', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 1 },
+  { id: 'referral', label: 'Encaminhamento', sectionId: 'demanda', type: 'text', placeholder: 'Ex: Psiquiatra, Escola, Busca espontânea...', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 2 },
+
+  // 6. Histórico Clínico e Social
+  { id: 'familyHistory', label: 'Histórico Familiar', sectionId: 'historico', type: 'textarea', placeholder: 'Dinâmica familiar, antecedentes de saúde mental...', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 0 },
+  { id: 'socialHistory', label: 'Histórico Social', sectionId: 'historico', type: 'textarea', placeholder: 'Trabalho, lazer, rede de apoio e vínculos sociais...', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 1 },
+  { id: 'previousMentalHealth', label: 'Saúde Mental Anterior', sectionId: 'historico', type: 'text', placeholder: 'Tratamentos prévios, psicoterapias passadas...', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 2 },
+  { id: 'medications', label: 'Uso de Medicações', sectionId: 'historico', type: 'text', placeholder: 'Fármacos contínuos e dosagens...', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 3 },
+
+  // 7 & 8. Avaliação Inicial & Plano Terapêutico
+  { id: 'diagnosticHypothesis', label: 'Hipótese Diagnóstica / Impressão Clínica', sectionId: 'avaliacao', type: 'text', placeholder: 'Ex: F41.1 - Ansiedade Generalizada ou formulação inicial', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 0 },
+  { id: 'theoreticalApproach', label: 'Abordagem Teórica', sectionId: 'avaliacao', type: 'text', placeholder: 'Ex: TCC, Psicanálise, Gestalt-terapia...', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 1 },
+  { id: 'goalsText', label: 'Objetivos do Plano Terapêutico', sectionId: 'avaliacao', type: 'textarea', placeholder: 'Um objetivo por linha', required: false, isSystemField: false, isNativeOptional: true, privacy: 'compartilhavel', order: 2 },
+
+  // 9 & 10. Consentimentos & LGPD
+  { id: 'tcleAccepted', label: 'TCLE', sectionId: 'consentimentos', type: 'checkbox', required: true, isSystemField: true, privacy: 'compartilhavel', order: 0 },
+  { id: 'lgpdAuthorized', label: 'LGPD', sectionId: 'consentimentos', type: 'checkbox', required: true, isSystemField: true, privacy: 'compartilhavel', order: 1 },
+];
+

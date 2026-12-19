@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { X, Printer, Download, Shield, FileText, CheckCircle2, Copy } from 'lucide-react';
+import { X, Printer, Download, Shield, FileText, CheckCircle2, Copy, Lock } from 'lucide-react';
 import { PsychologicalRecord } from '../../types/psychologicalRecord';
 import { psychologicalRecordStorage } from '../../services/psychologicalRecordStorage';
+import { recordTemplateStorage } from '../../services/recordTemplateStorage';
 import { formatDateBR } from '../../utils/dateUtils';
 
 interface ReportPdfExporterProps {
@@ -34,6 +35,29 @@ export const ReportPdfExporter: React.FC<ReportPdfExporterProps> = ({
   const lastSession = record.sessions[0];
   const todayStr = new Date().toLocaleDateString('pt-BR');
 
+  // Regra de Segurança na Exportação: filtra apenas campos 'compartilhavel'
+  // (campos 'sigiloso' e o subdocumento privateNotes NUNCA entram no PDF ou compartilhamento)
+  const template = recordTemplateStorage.getTemplate(currentProfessional.id, currentProfessional.id);
+  const exportableFields = template.fields.filter(field => field.privacy === 'compartilhavel');
+  const exportableFieldIds = new Set(exportableFields.map(f => f.id));
+  const omittedPrivateCount = template.fields.filter(field => field.privacy === 'sigiloso').length;
+
+  const isShareable = (fieldId: string) => exportableFieldIds.has(fieldId);
+
+  const exportableCustomFields = exportableFields
+    .filter(
+      f =>
+        !f.isSystemField &&
+        !f.isNativeOptional &&
+        record.customFieldValues &&
+        record.customFieldValues[f.id] !== undefined &&
+        record.customFieldValues[f.id] !== ''
+    )
+    .sort((a, b) => a.order - b.order);
+
+  const formatCustomVal = (v: string | number | boolean) =>
+    typeof v === 'boolean' ? (v ? 'Sim' : 'Não') : String(v);
+
   // Evolution score average
   const avgScore =
     totalSessions > 0
@@ -64,6 +88,13 @@ export const ReportPdfExporter: React.FC<ReportPdfExporterProps> = ({
   };
 
   const handleCopyText = () => {
+    const customTextSection =
+      exportableCustomFields.length > 0
+        ? `\n\nINFORMAÇÕES COMPLEMENTARES\n${exportableCustomFields
+            .map(f => `${f.label}: ${formatCustomVal(record.customFieldValues![f.id])}`)
+            .join('\n')}`
+        : '';
+
     const reportText = `
 ${getReportTitle()}
 Resolução CFP nº 06/2019
@@ -71,25 +102,22 @@ Resolução CFP nº 06/2019
 1. IDENTIFICAÇÃO
 Paciente: ${record.identification.fullName}
 Data de Nascimento: ${formatDateBR(record.identification.birthDate)}
-CPF: ${record.identification.cpf}
+CPF: ${record.identification.cpf}${isShareable('profession') ? `\nProfissão: ${record.identification.profession || 'Não declarada'}` : ''}
 Profissional Responsável: ${record.professional.name} - ${record.professional.registration}
 Finalidade: ${destinationPurpose}
 
 2. DESCRIÇÃO DA DEMANDA
-${record.initialDemand.chiefComplaint}
-Motivo da busca: ${record.initialDemand.reasonForCare}
+${record.initialDemand.chiefComplaint}${isShareable('reasonForCare') ? `\nMotivo da busca: ${record.initialDemand.reasonForCare}` : ''}
 
 3. PROCEDIMENTO
-Foram realizadas ${totalSessions} sessões de psicoterapia clínica entre ${formatDateBR(firstSession?.date || record.createdAt)} e ${formatDateBR(lastSession?.date || todayStr)}.
-Abordagem: ${record.initialAssessment.theoreticalApproach}.
+Foram realizadas ${totalSessions} sessões de psicoterapia clínica entre ${formatDateBR(firstSession?.date || record.createdAt)} e ${formatDateBR(lastSession?.date || todayStr)}.${isShareable('theoreticalApproach') ? `\nAbordagem: ${record.initialAssessment.theoreticalApproach}.` : ''}
 Técnicas: ${record.therapeuticPlan.strategiesAndTechniques.join(', ')}.
 
-4. ANÁLISE
-Hipótese Diagnóstica: ${record.initialAssessment.diagnosticHypothesis}.
+4. ANÁLISE${isShareable('diagnosticHypothesis') ? `\nHipótese Diagnóstica: ${record.initialAssessment.diagnosticHypothesis}.` : ''}
 O paciente demonstrou engajamento nas sessões com evolução clínica média de ${avgScore}/5.0.
 
 5. CONCLUSÃO
-${record.status === 'discharged' ? 'Tratamento concluído com alta clínica.' : 'Tratamento em andamento com resposta satisfatória.'}
+${record.status === 'discharged' ? 'Tratamento concluído com alta clínica.' : 'Tratamento em andamento com resposta satisfatória.'}${customTextSection}
 
 ${record.identification.city || 'São Paulo'} - ${record.identification.state || 'SP'}, ${todayStr}.
 ${record.professional.name}
@@ -177,6 +205,16 @@ ${record.professional.registration}
               placeholder="Ex: Para fins de perícia, encaminhamento médico, etc."
             />
           </div>
+
+          {omittedPrivateCount > 0 && (
+            <div className="md:col-span-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-300 text-amber-900 flex items-center gap-2 text-[11px]">
+              <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <span>
+                <strong>Sigilo Protegido:</strong> {omittedPrivateCount}{' '}
+                {omittedPrivateCount === 1 ? 'campo marcado como sigiloso foi' : 'campos marcados como sigilosos foram'} automaticamente omitido(s) deste documento e da cópia em texto.
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Printable Official Document Body */}
@@ -203,7 +241,7 @@ ${record.professional.registration}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs font-sans">
               <div>
                 <strong>Paciente:</strong> {record.identification.fullName}
-                {record.identification.socialName && ` (Nome Social: ${record.identification.socialName})`}
+                {isShareable('socialName') && record.identification.socialName && ` (Nome Social: ${record.identification.socialName})`}
               </div>
               <div>
                 <strong>CPF:</strong> {record.identification.cpf}
@@ -212,9 +250,11 @@ ${record.professional.registration}
                 <strong>Data de Nascimento:</strong> {formatDateBR(record.identification.birthDate)} (
                 {new Date().getFullYear() - parseInt(record.identification.birthDate.split('-')[0], 10)} anos)
               </div>
-              <div>
-                <strong>Profissão:</strong> {record.identification.profession || 'Não declarada'}
-              </div>
+              {isShareable('profession') && (
+                <div>
+                  <strong>Profissão:</strong> {record.identification.profession || 'Não declarada'}
+                </div>
+              )}
               {record.isMinor && record.legalGuardian && (
                 <div className="md:col-span-2 text-sky-950 bg-sky-50 p-2 rounded border border-sky-200">
                   <strong>Responsável Legal (Menor de 18 anos):</strong> {record.legalGuardian.name} (
@@ -237,13 +277,22 @@ ${record.professional.registration}
               2. Descrição da Demanda
             </h2>
             <p className="text-xs leading-relaxed text-slate-800 text-justify">
-              O paciente buscou atendimento psicoterapêutico clínico em {formatDateBR(record.initialDemand.treatmentStartDate || record.createdAt)}, apresentando como queixa e demanda principal: &ldquo;{record.initialDemand.chiefComplaint}&rdquo;. {record.initialDemand.reasonForCare}
+              O paciente buscou atendimento psicoterapêutico clínico em {formatDateBR(record.initialDemand.treatmentStartDate || record.createdAt)}, apresentando como queixa e demanda principal: &ldquo;{record.initialDemand.chiefComplaint}&rdquo;.
+              {isShareable('reasonForCare') && record.initialDemand.reasonForCare ? ` ${record.initialDemand.reasonForCare}` : ''}
             </p>
-            {record.history.previousMentalHealth && (
-              <p className="text-xs leading-relaxed text-slate-700 text-justify">
-                <strong>Histórico Pregresso Relevante:</strong> {record.history.previousMentalHealth} {record.history.medications && `Uso medicamentoso relatado: ${record.history.medications}.`}
-              </p>
-            )}
+            {(isShareable('previousMentalHealth') || isShareable('medications')) &&
+              record.history.previousMentalHealth && (
+                <p className="text-xs leading-relaxed text-slate-700 text-justify">
+                  {isShareable('previousMentalHealth') && (
+                    <>
+                      <strong>Histórico Pregresso Relevante:</strong> {record.history.previousMentalHealth}{' '}
+                    </>
+                  )}
+                  {isShareable('medications') &&
+                    record.history.medications &&
+                    `Uso medicamentoso relatado: ${record.history.medications}.`}
+                </p>
+              )}
           </div>
 
           {/* Section 3: PROCEDIMENTO */}
@@ -255,7 +304,14 @@ ${record.professional.registration}
               Foram realizadas <strong>{totalSessions} sessões de atendimento psicoterapêutico</strong> no período compreendido entre {formatDateBR(firstSession?.date || record.createdAt)} e {formatDateBR(lastSession?.date || todayStr)}, com frequência {record.therapeuticPlan.sessionFrequency === 'weekly' ? 'semanal' : 'programada'} e duração média de 50 minutos por atendimento.
             </p>
             <p className="text-xs leading-relaxed text-slate-800 text-justify">
-              O processo clínico foi orientado pelos preceitos científicos da <strong>{record.initialAssessment.theoreticalApproach}</strong>. Utilizaram-se como recursos técnicos e instrumentos privativos: entrevistas clínicas semiestruturadas, psicoeducação, {record.therapeuticPlan.strategiesAndTechniques.join(', ')} e monitoramento sistemático de indicadores emocionais.
+              {isShareable('theoreticalApproach') ? (
+                <>
+                  O processo clínico foi orientado pelos preceitos científicos da <strong>{record.initialAssessment.theoreticalApproach}</strong>.{' '}
+                </>
+              ) : (
+                <>O processo clínico seguiu rigor metodológico e técnico privativo da psicologia. </>
+              )}
+              Utilizaram-se como recursos técnicos e instrumentos privativos: entrevistas clínicas semiestruturadas, psicoeducação, {record.therapeuticPlan.strategiesAndTechniques.join(', ')} e monitoramento sistemático de indicadores emocionais.
             </p>
           </div>
 
@@ -265,9 +321,11 @@ ${record.professional.registration}
               4. Análise
             </h2>
             <div className="text-xs leading-relaxed text-slate-800 space-y-2 text-justify">
-              <p>
-                <strong>Hipótese Diagnóstica / Formulação Clínica:</strong> {record.initialAssessment.diagnosticHypothesis}
-              </p>
+              {isShareable('diagnosticHypothesis') && (
+                <p>
+                  <strong>Hipótese Diagnóstica / Formulação Clínica:</strong> {record.initialAssessment.diagnosticHypothesis}
+                </p>
+              )}
               <p>
                 Durante o transcorrer dos encontros clínicos, o paciente demonstrou adesão ativa ao plano terapêutico formulado. Os registros sistemáticos de evolução clínica registraram uma média de <strong>{avgScore} na escala de 1 a 5</strong>, indicando trajetória de estabilização e redução progressiva do sofrimento psicológico inicial.
               </p>
@@ -294,6 +352,22 @@ ${record.professional.registration}
               Este relatório tem caráter confidencial e restrito à finalidade a que se destina, sendo vedado o seu uso para outros fins sem prévia autorização expressa do paciente ou de seu responsável legal, sob as penas do Código de Ética Profissional do Psicólogo e da LGPD.
             </p>
           </div>
+
+          {/* Shareable Custom Fields Only (never includes sigiloso/privateNotes) */}
+          {exportableCustomFields.length > 0 && (
+            <div className="space-y-2">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-900 border-b border-slate-300 pb-1 font-sans">
+                6. Informações Complementares Compartilháveis
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs font-sans">
+                {exportableCustomFields.map(field => (
+                  <div key={field.id} className={field.type === 'textarea' ? 'md:col-span-2' : ''}>
+                    <strong>{field.label}:</strong> {formatCustomVal(record.customFieldValues![field.id])}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Signatures & Footer */}
           <div className="pt-8 border-t border-slate-300 flex flex-col items-center justify-center text-center space-y-2 font-sans">
